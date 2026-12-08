@@ -912,3 +912,74 @@ test('R3 4: the lead line, the CSV and the copied table use the shown figures', 
   // The lead's "left at" figure is the last row's Remaining as shown.
   assert.equal(C.shown(r, r.bases.t3.end).remaining, rows[rows.length - 1][7]);
 });
+
+// ---------- fix round 4 ----------
+const FD = 'date,line,amount,fee\n01/04/2027,0001,600000,42000\n01/04/2027,0002,400000,28000\n';
+const q4 = rd => msgs(rd).filter(m => !m.startsWith('Funding actions have') && !m.startsWith('Line') && !/no (cost|funding)/.test(m));
+
+test('R4 1: a blank fee on a total row is not compared', () => {
+  // 600,000 + 400,000 = 1,000,000 (fee 42,000 + 28,000 = 70,000). Each label with a blank fee ties on its amount: funded 1,000,000.
+  for (const l of ['Total', 'Program total', 'Total funded']) {
+    const rd = r3ok({funding: FD + `01/04/2027,${l},1000000,\n`});
+    assert.deepEqual([funded(rd), q4(rd)], [1000000, [`“${l}” on row 4 equals the sum of the other rows, $1,000,000 with fee $70,000, so it was left out.`]], l);
+  }
+  // A stated fee that misses (60,000 against 70,000) is refused, and the message says the amount ties. Removing the row gives 1,000,000.
+  const e = r3({funding: FD + '01/04/2027,Total,1000000,60000\n'}).errors;
+  assert.deepEqual([e.length, e[0].msg], [1, '“Total” makes row 4 a total row: its amount equals the sum of the other rows, $1,000,000, but its fee of $60,000 is not their $70,000.']);
+  // "Total labor" (T3) over a one-row group of 10,000 is kept, and the note says what it does equal. 10 + 10 + 11 + 5 + 12 = 48,000.
+  const rd = r3ok({actuals: 'month,line,cost\n01/2027,0001,10000\n01/2027,Total labor,10000\n02/2027,0001,11000\n02/2027,0002,5000\n03/2027,0001,12000\n'});
+  assert.equal(costs(rd), 48000);
+  assert.ok(msgs(rd).includes('“Total labor” on row 3: it equals the rows above it, $10,000, but a name that holds a total word needs two rows to be read as a total, so it was counted as an ordinary row.'));
+});
+
+test('R4 2: a running-total column beside the amount is not used; one in place of the amount is refused, and its fix clears it', () => {
+  for (const [k, t, want, h] of [['actuals', 'month,cost,fee,cumulative cost\n01/2027,90000,6300,90000\n02/2027,95000,6650,185000\n03/2027,99000,6930,284000\n', 284000, 'cumulative cost'],
+    ['actuals', 'month,cost,ITD\n01/2027,90000,90000\n02/2027,95000,185000\n', 185000, 'ITD'],
+    ['funding', 'date,amount,funded to date\n01/04/2027,600000,600000\n03/16/2027,400000,1000000\n', 1000000, 'funded to date'],
+    ['actuals', 'month,cost,running notes\n01/2027,90000,ok\n', 90000, 'running notes']]) {
+    const rd = r3ok({[k]: t}), got = k === 'funding' ? funded(rd) : costs(rd);
+    assert.deepEqual([got, rd.ignored.some(x => x.endsWith(': ' + h))], [want, true], h);
+  }
+  const e = r3({actuals: 'month,cumulative cost\n01/2027,90000\n02/2027,185000\n'}).errors[0];
+  assert.deepEqual([e.msg, e.fix], ['The column “cumulative cost” holds running totals, and this page adds the months up itself.', 'Paste the amount for each month on its own, under a column named cost.']);
+  // Following the fix: a cost column with 90,000 and 95,000 beside it reads 185,000.
+  assert.equal(costs(r3ok({actuals: 'month,cost,cumulative cost\n01/2027,90000,90000\n02/2027,95000,185000\n'})), 185000);
+});
+
+test('R4 3a: a total label in a column the page does not read, and line columns named CLIN No.', () => {
+  // Element column: Jan 60 + 30 = 90 (Total 90), Feb 62 + 31 = 93 (Total 93). Cost 183,000.
+  let rd = r3ok({actuals: 'month,element,cost,fee\n01/2027,Labor,60000,4200\n01/2027,Material,30000,2100\n01/2027,Total,90000,6300\n02/2027,Labor,62000,4340\n02/2027,Material,31000,2170\n02/2027,Total,93000,6510\n'});
+  assert.equal(costs(rd), 183000);
+  assert.equal(r3ok({funding: 'date,description,amount,fee\n01/04/2027,CLIN 0001 increment,600000,42000\n01/04/2027,CLIN 0002 increment,400000,28000\n01/04/2027,Total,1000000,70000\n'}).d.funding.length, 2);
+  for (const h of ['CLIN No.', 'CLIN #', 'Line no', 'Line number']) {
+    rd = r3ok({funding: `date,${h},amount,fee\n01/04/2027,0001,600000,42000\n01/04/2027,0002,400000,28000\n01/04/2027,Total,1000000,70000\n`});
+    assert.deepEqual([funded(rd), rd.d.funding.map(r => r.ln)], [1000000, ['0001', '0002']], h);
+  }
+});
+
+test('R4 3b: SLINs and space-separated ids are loose children of their CLIN', () => {
+  // 0001AA 400,000 + 0001AB 200,000 = 600,000 = 0001: the parent is left out. Funded 600,000.
+  let rd = r3ok({funding: 'date,line,amount\n01/04/2027,0001,600000\n01/04/2027,0001AA,400000\n01/04/2027,0001AB,200000\n'});
+  assert.deepEqual([funded(rd), msgs(rd)[0]], [600000, 'Line 0001 equals the sum of lines 0001AA and 0001AB under it, $600,000, so its rows were left out.']);
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,600000\n01/04/2027,0001 01,400000\n01/04/2027,0001 02,200000\n'})), 600000);
+  // No tie: 0001 700,000 against 600,000. All three counted, 1,300,000, with a note giving both figures.
+  rd = r3ok({funding: 'date,line,amount\n01/04/2027,0001,700000\n01/04/2027,0001AA,400000\n01/04/2027,0001AB,200000\n'});
+  assert.equal(funded(rd), 1300000);
+  assert.ok(msgs(rd).includes('Line 0001 has lines 0001AA and 0001AB under it but is not their sum: its amount is $700,000 and theirs add up to $600,000, so each was counted as a separate line.'));
+});
+
+test('R4 3c: more whole-label total phrases, trailing punctuation ignored', () => {
+  // Each ties 600,000 + 400,000 = 1,000,000 with fee 70,000: funded 1,000,000.
+  for (const l of ['Cum', 'YTD', 'FYTD', 'CTD', 'Inception to date', 'Funded to date', 'Sum:', 'TOTAL:', 'Total.'])
+    assert.equal(funded(r3ok({funding: FD + `01/04/2027,${l},1000000,70000\n`})), 1000000, l);
+});
+
+test('R4 3d: a row with no label that equals the rows above it is kept and named', () => {
+  // 600,000 + 400,000 = 1,000,000 on a row with a blank line: counted (2,000,000), with a note.
+  const rd = r3ok({funding: FD + '01/04/2027,,1000000,70000\n'});
+  assert.equal(funded(rd), 2000000);
+  assert.ok(msgs(rd).includes('Row 4 has no label and equals the sum of the rows from row 2 to row 3, $1,000,000 with fee $70,000. It was counted; remove it if it is a subtotal.'));
+  // Removing it gives 1,000,000. A blank-line row that equals nothing (500,000) gets no note.
+  assert.equal(funded(r3ok({funding: FD})), 1000000);
+  assert.ok(!msgs(r3ok({funding: FD + '01/04/2027,,500000,35000\n'})).some(m => m.includes('no label')));
+});

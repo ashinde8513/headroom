@@ -233,8 +233,12 @@ const roundedNote = n => `${n} amount${n === 1 ? '' : 's'} had more than two dig
 const TOTAL_WORD = /(^|[^a-z0-9])(totals?|sub[\s_-]?totals?)([^a-z0-9]|$)/i;
 // Tiers of a labelled row. T1: the whole label is a total phrase ("Total", "Grand total", "Sub-total", "ITD", "To date").
 // T2: the label ends with total or subtotal ("Program total", "CLIN 0001 subtotal"). T3: a total word elsewhere ("Total station survey").
-const TOTAL_PHRASE = /^(grand\s+)?(totals?|sub[\s_-]?totals?|itd|sum|cumulative|to[\s_-]*date)$/i;
+const TOTAL_PHRASE = /^(grand\s+)?(totals?|sub[\s_-]?totals?|itd|sum|cum|cumulative|ytd|fytd|ctd|(inception|funded)[\s_-]+to[\s_-]+date|to[\s_-]*date)$/i;
 const TOTAL_END = /(^|[^a-z0-9])(totals?|sub[\s_-]?totals?)$/i;
+// A label as tested: trimmed, with trailing punctuation dropped, so "Sum:" reads as "Sum".
+const bareLabel = c => String(c).trim().replace(/[\s:;.,*=#-]+$/, '');
+// any: the date, month or line column, where a total word anywhere counts (T3); other text cells need a T1 or T2 label.
+const isTotal = (c, any) => !!c && (TOTAL_PHRASE.test(bareLabel(c)) || (any ? TOTAL_WORD.test(c) : TOTAL_END.test(bareLabel(c))));
 // A header naming a running total.
 const RUNNING = /(^|[^a-z0-9])(cum|cumul|cumulative|itd|ctd|running|to[\s_-]*date)([^a-z0-9]|$)/i;
 // A sum row ties to n rows when it is within $1 or 0.1 percent of them, or, in a column rounded to thousands, within half a
@@ -340,7 +344,7 @@ function parseMonth(v) {
   return {month: ym(y, m)};
 }
 
-const LINE = ['line', 'clin', 'slin', 'lineitem', 'contractline'];
+const LINE = ['line', 'clin', 'slin', 'lineitem', 'contractline', 'lineno', 'linenumber', 'lineid', 'clinno', 'clinnumber', 'clinid', 'slinno', 'slinnumber', 'lineitemno', 'lineitemnumber'];
 const SCHEMA = {
   funding: {title: 'Funding actions', key: 'date', amt: 'amount', reads: 'date, amount, and optionally line and fee',
     cols: {date: ['date', 'actiondate', 'effectivedate', 'fundingdate', 'dated'], amount: ['amount', 'funding', 'funded', 'obligation', 'obligated', 'allotted', 'allotment', 'value', 'amt'],
@@ -375,16 +379,18 @@ function readTable(kind, text) {
   const t = parseTable(text);
   if (!t.rows.length) return kind === 'forecast' ? out : fail('There is no data.', 'Paste rows under a header line, or load the sample.');
   const head = t.rows[0].cells, idx = {}, lastCol = head.reduce((a, h, i) => h ? i : a, -1);
-  const run = head.find(h => RUNNING.test(h));
-  if (run) return fail(`The column “${run}” holds running totals, and this page adds the ${kind === 'funding' ? 'actions' : 'months'} up itself.`, `Paste the amount for each ${kind === 'funding' ? 'funding action' : 'month'} on its own, under a column named ${A}.`);
   head.forEach((h, i) => { const n = norm(h), k = Object.keys(sc.cols).find(c => sc.cols[c].includes(n)); if (k && !(k in idx)) idx[k] = i; else if (n) out.ignored.push(h); });
   const miss = [sc.key, A].filter(k => !(k in idx));
+  // A running-total column refuses the box only when it stands where the amount column should be; beside one it is not used.
+  const run = !(A in idx) && head.find(h => RUNNING.test(h));
+  if (run) return fail(`The column “${run}” holds running totals, and this page adds the ${kind === 'funding' ? 'actions' : 'months'} up itself.`, `Paste the amount for each ${kind === 'funding' ? 'funding action' : 'month'} on its own, under a column named ${A}.`);
   if (miss.length) return fail(`Missing column${miss.length > 1 ? 's' : ''}: ${miss.join(', ')}.`,
     head.length === 1 && head[0].includes(';') ? 'This looks semicolon-separated. Paste the cells from Excel, or save the file with commas.'
       : `The header row reads: ${head.filter(Boolean).join(', ') || 'nothing'}. This table reads ${sc.reads}. Rename or add columns to match.`);
   out.has = {fee: 'fee' in idx, line: 'line' in idx};
   const colName = i => Object.keys(idx).find(k => idx[k] === i) || head[i] || `column ${i + 1}`;
-  const sums = []; let rounded = 0;
+  const sums = [], textCols = [...head.keys()].filter(i => i <= lastCol && ![idx[sc.key], idx[A], idx.fee, idx.line].includes(i));
+  const labels = 'line' in idx || textCols.length > 0; let rounded = 0;
   for (const r of t.rows.slice(1)) {
     // An unquoted "600,000" splits into two cells; read as 600 it would be wrong with no sign, so the whole row is refused.
     if (r.cells.slice(lastCol + 1).some(c => c !== '')) { out.errors.push({table: T, row: r.line, msg: 'This row has more cells than the header has columns.', fix: extraFix(r.cells.slice(lastCol + 1))}); continue; }
@@ -393,8 +399,8 @@ function readTable(kind, text) {
     const key = cell(sc.key);
     const two = t.delim === ',' && twoWay(r, [idx[A], idx.fee], lastCol + 1, [idx[sc.key], idx[A]], colName, idx.line);
     if (two) { out.errors.push({table: T, row: r.line, ...two}); continue; }
-    // A label such as Total, ITD or Sum, in the date or month column or the line column, marks a sum of other rows.
-    const label = [key, cell('line')].find(c => c && (TOTAL_PHRASE.test(c.trim()) || TOTAL_WORD.test(c)));
+    // A label such as Total, ITD or Sum marks a sum of other rows: in the date or month column, the line column, or any other text cell.
+    const other = textCols.map(i => r.cells[i] || ''), label = [key, cell('line')].find(c => isTotal(c, true)) || other.find(c => isTotal(c, false));
     const when = label && label === key ? {} : sc.key === 'date' ? parseDate(key) : parseMonth(key);
     if (when == null) err(sc.key, `The ${sc.key} is blank.`, sc.key === 'date' ? 'Enter the date as MM/DD/YYYY.' : 'Enter the month as MM/YYYY or Mon YYYY.');
     else if (when.err) err(sc.key, `“${key}” is not a ${sc.key} this page reads.`, when.err);
@@ -408,13 +414,14 @@ function readTable(kind, text) {
     const amount = num(A, true), fee = num('fee');
     if (kind === 'funding' && fee && (Math.sign(fee) !== Math.sign(amount) || Math.abs(fee) > Math.abs(amount))) err('fee', `The fee portion ${cell('fee')} does not fit inside the amount ${cell('amount')}.`, 'Enter the part of this action set aside for fee, with the same sign as the amount.');
     if (out.errors.length > n0) continue;
-    const row = {row: r.line, ...when, [A]: amount, fee, ln: cell('line')};
+    // fb: a blank fee cell, which is not a figure to compare. nl: a row with no label in a table that has labels.
+    const row = {row: r.line, ...when, [A]: amount, fee, ln: cell('line'), fb: 'fee' in idx && !cell('fee'), nl: labels && !cell('line') && !other.some(c => /[a-z]/i.test(c))};
     if (label) sums.push({...row, label, inKey: label === key}); else out.rows.push(row);
   }
   if (rounded) out.warnings.push({table: T, msg: roundedNote(rounded)});
   const fm = v => (hasCents(v) ? cents : money)(v);
   // "equals X, $S" when exact; otherwise "is within $D of X, $S", with the fee's difference too when it has one.
-  const near = (a, f, b, g, what) => {
+  const near = (a, f, b, g, what, fb) => { if (fb) f = g;
     const d = [Math.abs(a - b), Math.abs(f - g)].map(v => Math.round(v * 100) / 100), fee = out.has.fee ? ` with fee ${fm(g)}` : '';
     if (!d[0] && !d[1]) return `equals ${what}, ${fm(b)}${fee}`;
     return `is within ${[d[0] ? fm(d[0]) : '', d[1] ? `${fm(d[1])} on the fee` : ''].filter(Boolean).join(' and ')} of ${what}, ${fm(b)}${fee}`;
@@ -424,7 +431,8 @@ function readTable(kind, text) {
   // same way (a total above its group), or to the rows of its own month. Every labelled row is a boundary, tied or not, so one
   // missed subtotal does not make the next one miss. T1 (or a label in the date or month column) may tie to one row and is
   // refused when it ties to nothing; T2 may tie to one row and T3 needs two; both are otherwise kept as ordinary rows with a note.
-  // An unlabelled row is never tested: one amount per row ties by chance. Running sums keep each window one subtraction.
+  // A blank fee on a total row is not compared. An unlabelled row is never left out: one amount per row ties by chance.
+  // Running sums keep each window one subtraction.
   const all = [...out.rows, ...sums].sort((a, b) => a.row - b.row), st = new Map(), hit = new Map();
   const pre = [[0, 0, 0]], byMonth = new Map(), cut = [];
   all.forEach((x, i) => {
@@ -441,35 +449,54 @@ function readTable(kind, text) {
     const groups = [['the other rows', span(0, all.length)], ['the rows above it', span(ends[0], i)], ['the rows below it', span(i + 1, stops[0])],
       ...(x.month != null ? [[`the other ${monthLabel(x.month)} rows`, byMonth.get(x.month) || [0, 0, 0]]] : []),
       ...ends.slice(1).map(a => [rows(a, i), span(a, i)]), ...stops.slice(1).map(b => [rows(i + 1, b), span(i + 1, b)])];
-    const g = groups.find(([, c]) => c[2] >= need && ties(x[A], c[0], c[2], ua) && ties(x.fee, c[1], c[2], uf));
+    const amt = c => ties(x[A], c[0], c[2], ua), both = c => amt(c) && (x.fb || ties(x.fee, c[1], c[2], uf));
+    const g = groups.find(([, c]) => c[2] >= need && both(c));
     st.set(x, g ? 'out' : strict ? 'refuse' : 'kept');
-    if (g) hit.set(x, g);
+    // Why it did not tie: a group too small for its tier, or one whose amount ties and whose stated fee does not.
+    hit.set(x, g || groups.find(([, c]) => c[2] && both(c)) || groups.find(([, c]) => c[2] >= need && amt(c)));
   });
   const counted = x => !st.has(x) || st.get(x) === 'kept';
   const others = span(0, all.length)[0];
   for (const x of sums) {
     const v = st.get(x), at = {table: T, row: x.row};
-    if (v === 'out') { const [g, c] = hit.get(x); out.warnings.push({...at, msg: `“${x.label}” on row ${x.row} ${near(x[A], x.fee, c[0], c[1], `the sum of ${g}`)}, so it was left out.`}); }
-    else if (v === 'kept') out.warnings.push({...at, msg: `“${x.label}” on row ${x.row} holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.`});
-    else out.errors.push({...at, msg: `“${x.label}” makes row ${x.row} a total row, but its ${A} of ${fm(x[A])} does not equal the ${fm(others)} the other rows add up to, or any group of them.`,
+    const h = hit.get(x), [g, c] = h || [], feeMiss = h && v !== 'out' && !x.fb && !ties(x.fee, c[1], c[2], uf);
+    const part = h && (feeMiss ? `its ${A} equals the sum of ${g}, ${fm(c[0])}, but its fee of ${fm(x.fee)} is not their ${fm(c[1])}` : `it equals ${g === 'the other rows' ? 'the one other row' : g}, ${fm(c[0])}, but a name that holds a total word needs two rows to be read as a total`);
+    if (v === 'out') out.warnings.push({...at, msg: `“${x.label}” on row ${x.row} ${near(x[A], x.fee, c[0], c[1], `the sum of ${g}`, x.fb)}, so it was left out.`});
+    else if (v === 'kept') out.warnings.push({...at, msg: h ? `“${x.label}” on row ${x.row}: ${part}, so it was counted as an ordinary row.` : `“${x.label}” on row ${x.row} holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.`});
+    else out.errors.push({...at, msg: h ? `“${x.label}” makes row ${x.row} a total row: ${part}.` : `“${x.label}” makes row ${x.row} a total row, but its ${A} of ${fm(x[A])} does not equal the ${fm(others)} the other rows add up to, or any group of them.`,
       fix: 'Remove the total row. If it is a real line, rename it so its label does not read as a total.'});
   }
-  out.rows = all.filter(counted).map(({label, inKey, ...r}) => r);
+  // A row with no label that equals the two or more rows above it, back to the last labelled or such row, is kept and named.
+  for (let i = 0, from = 0; i < all.length; i++) {
+    const x = all[i];
+    if (x.label) { from = i + 1; continue; }
+    const c = span(from, i);
+    if (!x.nl || !x[A] || c[2] < 2 || !ties(x[A], c[0], c[2], ua) || !(x.fb || ties(x.fee, c[1], c[2], uf))) continue;
+    out.warnings.push({table: T, row: x.row, msg: `Row ${x.row} has no label and ${near(x[A], x.fee, c[0], c[1], `the sum of ${rows(from, i)}`, x.fb)}. It was counted; remove it if it is a subtotal.`});
+    from = i + 1;
+  }
+  out.rows = all.filter(counted).map(({label, inKey, fb, nl, ...r}) => r);
   // Rollups by line id. Ids are trimmed and lose a trailing separator; dotted ids compare by whole segments, so 1.1 is under 1
   // and 1.10 is not under 1.1. A true dotted parent is left out when it ties to the lines under it and refused when it does not.
-  // Looser relations (0001 over 0001-A or 0001_2, or 1.0 over 1.1 and 1.2) are left out when they tie and are otherwise ordinary lines.
+  // Looser relations (0001 over 0001-A, 0001_2, the SLINs 0001AA and 0001AB, or 0001 01; 1.0 over 1.1 and 1.2) are left out when they
+  // tie, and are otherwise ordinary lines with a note naming both figures.
   const nid = v => String(v).trim().replace(/[.\-_]+$/, ''), under = (p, x, d) => { const a = p.split(d), b = x.split(d); return b.length > a.length && a.every((v, i) => v === b[i]); };
   const ids = [...new Set(out.rows.map(r => nid(r.ln)).filter(Boolean))];
   const rel = p => { const dot = ids.filter(x => under(p, x, '.')); if (dot.length) return {kids: dot, loose: false};
     const stem = /\.0$/.test(p) ? p.slice(0, -2) : null;
-    return {kids: ids.filter(x => x !== p && (under(p, x, /[-_]/) || (stem && under(stem, x, '.')))), loose: true}; };
+    const slin = x => x.startsWith(p) && /^([a-z]{2}|\s+\d+)$/i.test(x.slice(p.length));
+    return {kids: ids.filter(x => x !== p && (under(p, x, /[-_]/) || slin(x) || (stem && under(stem, x, '.')))), loose: true}; };
   const parents = new Map(ids.map(p => [p, rel(p)]).filter(([, r]) => r.kids.length)), gone = new Set();
   for (const [p, {kids: all2, loose}] of parents) {
     const kids = all2.filter(x => !parents.has(x)), P = out.rows.filter(r => nid(r.ln) === p), K = out.rows.filter(r => kids.includes(nid(r.ln)));
     const a = [sum(P, r => r[A]), sum(P, r => r.fee)], b = [sum(K, r => r[A]), sum(K, r => r.fee)], ok = [ties(a[0], b[0], K.length, thousands(out.rows, A)), ties(a[1], b[1], K.length, thousands(out.rows, 'fee'))];
     if (ok[0] && ok[1]) { gone.add(p); out.warnings.push({table: T, row: P[0].row, msg: `Line ${p} ${near(a[0], a[1], b[0], b[1], `the sum of line${kids.length > 1 ? 's' : ''} ${joinAnd(kids)} under it`)}, so its rows were left out.`}); }
-    else if (!loose) out.errors.push({table: T, row: P[0].row, col: head[idx.line], msg: `Line ${p} has line${kids.length > 1 ? 's' : ''} ${joinAnd(kids)} under it but is not their sum: ${[A, 'fee'].filter((f, i) => !ok[i]).map((f, i) => `its ${f} is ${fm(a[f === A ? 0 : 1])} and theirs add up to ${fm(b[f === A ? 0 : 1])}`).join('; ')}.`,
+    else {
+      const msg = `Line ${p} has line${kids.length > 1 ? 's' : ''} ${joinAnd(kids)} under it but is not their sum: ${[A, 'fee'].filter((f, i) => !ok[i]).map(f => `its ${f} is ${fm(a[f === A ? 0 : 1])} and theirs add up to ${fm(b[f === A ? 0 : 1])}`).join('; ')}`;
+      if (loose) out.warnings.push({table: T, row: P[0].row, msg: `${msg}, so each was counted as a separate line.`});
+      else out.errors.push({table: T, row: P[0].row, col: head[idx.line], msg: `${msg}.`,
       fix: `If line ${p} is a rollup of the lines under it, remove its rows. If line ${p} is the whole figure and the lines under it are part of it, remove their rows. If they are separate lines, give them ids that do not start with ${p}.`});
+    }
   }
   out.rows = out.rows.filter(r => !gone.has(nid(r.ln)));
   // A money column that never falls over six or more months and at least doubles may be running totals pasted as monthly amounts.
