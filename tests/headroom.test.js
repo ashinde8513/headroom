@@ -739,18 +739,18 @@ test('R3 1b, 1e: a total row by name is left out when it ties, quoted by its lab
   assert.deepEqual(msgs(rd).filter(m => m.includes('left out')), ['“Subtotal” on row 4 equals the sum of the rows above it, $500, so it was left out.', '“sub total” on row 7 equals the sum of the rows above it, $150, so it was left out.', '“Total” on row 8 equals the sum of the other rows, $650, so it was left out.']);
 });
 
-test('R3 1b: a name that merely holds a total word needs two rows to tie, is never silent, and is not summed', () => {
-  // "Sum Systems" 50 against the one other row (100): a mere name needs two, so it is kept as an ordinary row, with a note.
-  // Sums run only over rows with no total word, so Total 150 sees 100 and is refused, naming both figures.
-  const e = r3({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum Systems,50\n01/04/2027,Total,150\n'});
-  assert.deepEqual([e.errors.length, e.errors[0].msg, msgs(e)[0]], [1, '“Total” makes row 4 a total row, but its amount of $150 does not equal the $100 the other rows add up to, or any group of them.',
-    '“Sum Systems” on row 3 holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.']);
-  // Following the fix (remove the Total row) gives 100 + 50 = 150.
-  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum Systems,50\n'})), 150);
+test('R3 1b: Sum, ITD, Cumulative and To date count only as the whole label; a name holding total needs two rows and is not summed', () => {
+  // "Sum" counts only as the whole label, so "Sum Systems" 50 is an ordinary row with no note. Total 150 = 100 + 50: left out.
+  const rd = r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum Systems,50\n01/04/2027,Total,150\n'});
+  assert.deepEqual([funded(rd), msgs(rd).filter(m => m.startsWith('“'))], [150, ['“Total” on row 4 equals the sum of the other rows, $150, so it was left out.']]);
+  // "Total station survey" 50 holds a total word (T3): kept with a note, and not summed, so Total 150 against 100 is refused.
+  const e = r3({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Total station survey,50\n01/04/2027,Total,150\n'});
+  assert.deepEqual([e.errors.length, e.errors[0].row, msgs(e)[0]], [1, 4, '“Total station survey” on row 3 holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.']);
   // "Total" alone, equal to one other row (100), may tie to one row: left out.
   assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Total,100\n'})), 100);
-  // "Sum Systems" equal to the single other row is still kept: 100 + 100 = 200.
+  // "Sum Systems" equal to the single other row is an ordinary row: 100 + 100 = 200. "Sum" alone may tie to one row: 100.
   assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum Systems,100\n'})), 200);
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum,100\n'})), 100);
 });
 
 test('R3 1b tiers: T2 ends with total, T3 holds one, T4 is never tested; an inexact tie states its difference', () => {

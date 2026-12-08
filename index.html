@@ -229,8 +229,8 @@ const QUOTES = 'A number with thousands commas must be in quotes in comma-separa
 const NOTE_QUOTES = 'A comma inside a name or note splits the cell. Put that cell in quotes, such as "rework, phase 2", or paste the cells straight from Excel.';
 const TWO_WAY = 'Write amounts without thousands commas, or put each amount in quotes, or paste the cells straight from Excel.';
 const roundedNote = n => `${n} amount${n === 1 ? '' : 's'} had more than two digits after the point and ${n === 1 ? 'was' : 'were'} rounded to cents.`;
-// Words that mark a row as a sum of other rows: the whole label, or a whole word in it.
-const TOTAL_WORD = /(^|[^a-z0-9])(total|totals|sub[\s_-]?totals?|itd|sum|cumulative|to[\s_-]*date)([^a-z0-9]|$)/i;
+// Words that mark a row as a sum inside a longer label. Sum, ITD, Cumulative and To date count only as the whole label (TOTAL_PHRASE).
+const TOTAL_WORD = /(^|[^a-z0-9])(totals?|sub[\s_-]?totals?)([^a-z0-9]|$)/i;
 // Tiers of a labelled row. T1: the whole label is a total phrase ("Total", "Grand total", "Sub-total", "ITD", "To date").
 // T2: the label ends with total or subtotal ("Program total", "CLIN 0001 subtotal"). T3: a total word elsewhere ("Total station survey").
 const TOTAL_PHRASE = /^(grand\s+)?(totals?|sub[\s_-]?totals?|itd|sum|cumulative|to[\s_-]*date)$/i;
@@ -394,7 +394,7 @@ function readTable(kind, text) {
     const two = t.delim === ',' && twoWay(r, [idx[A], idx.fee], lastCol + 1, [idx[sc.key], idx[A]], colName, idx.line);
     if (two) { out.errors.push({table: T, row: r.line, ...two}); continue; }
     // A label such as Total, ITD or Sum, in the date or month column or the line column, marks a sum of other rows.
-    const label = [key, cell('line')].find(c => c && TOTAL_WORD.test(c));
+    const label = [key, cell('line')].find(c => c && (TOTAL_PHRASE.test(c.trim()) || TOTAL_WORD.test(c)));
     const when = label && label === key ? {} : sc.key === 'date' ? parseDate(key) : parseMonth(key);
     if (when == null) err(sc.key, `The ${sc.key} is blank.`, sc.key === 'date' ? 'Enter the date as MM/DD/YYYY.' : 'Enter the month as MM/YYYY or Mon YYYY.');
     else if (when.err) err(sc.key, `“${key}” is not a ${sc.key} this page reads.`, when.err);
