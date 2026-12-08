@@ -210,16 +210,27 @@ function parseNumber(v) {
   if (!isFinite(n)) return NaN;
   return neg ? -n : n;
 }
-// A dollar cell: {v} or {msg, fix}. A percent sign, or exactly three digits after the point, is refused rather than guessed.
+// A dollar cell: {v} or {msg, fix}. A percent sign, or more than two digits after the point, is refused rather than guessed.
 function readMoney(raw) {
   const v = parseNumber(raw);
   if (Number.isNaN(v)) return {msg: `“${raw}” is not a number.`, fix: 'Enter a number in US format, such as 1250000.50, or "1,250,000.50" in quotes.'};
   if (v != null && String(raw).includes('%')) return {msg: `“${raw}” is a percent, not a dollar amount.`, fix: 'Enter the amount in dollars, without a percent sign.'};
-  const k = String(raw).replace(/[^\d.]/g, '');
-  if (v != null && /^\d*\.\d{3}$/.test(k)) return {msg: `“${raw}” has three digits after the point, so the point may be a thousands separator.`, fix: `Write ${k.replace('.', '')} or ${(+k).toFixed(2)}.`};
+  const [ip, dp = ''] = String(raw).replace(/[^\d.]/g, '').split('.');
+  if (v != null && dp.length > 2) {
+    const two = (+`${ip || 0}.${dp}`).toFixed(2);
+    // 600.000 may be European thousands; 0.125 cannot be, since a thousands group never follows a lone 0.
+    return dp.length === 3 && /^[1-9]\d{0,2}$/.test(ip)
+      ? {msg: `“${raw}” has three digits after the point, so the point may be a thousands separator.`, fix: `Amounts take at most two digits after the point. If the point separates thousands, write ${ip}${dp}; if it is a decimal point, write ${two}.`}
+      : {msg: `“${raw}” has ${dp.length} digits after the point.`, fix: `Amounts take at most two digits after the point, such as ${two}.`};
+  }
   return {v};
 }
+const hasCents = v => Math.round(Math.abs(v) * 100) % 100 !== 0;
 const QUOTES = 'A number with thousands commas must be in quotes in comma-separated text, such as "600,000", or write 600000. Pasting cells from Excel avoids this.';
+const NOTE_QUOTES = 'A comma inside a name or note splits the cell. Put that cell in quotes, such as "rework, phase 2", or paste the cells straight from Excel.';
+const TWO_WAY = 'Write amounts without thousands commas, or put each amount in quotes, or paste the cells straight from Excel.';
+// Extra cells that look like thousands groups get the number advice; anything else is a name or note with a comma in it.
+const extraFix = extra => extra.filter(c => c !== '').every(c => /^\d{3}(\.\d*)?\)?$/.test(c)) ? QUOTES : NOTE_QUOTES;
 const WORKBOOK = {msg: 'This is an Excel workbook, not text.', fix: 'Copy the cells in Excel and paste them here, or save the sheet as CSV.'};
 const isWorkbook = t => /^PK\u0003\u0004/.test(String(t || '')) || String(t || '').includes('[Content_Types].xml');
 
@@ -229,11 +240,13 @@ function parseTable(text) {
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   const delim = (text.split('\n').find(l => l.trim() !== '') || '').includes('\t') ? '\t' : ',';
   const rows = [];
-  let row = [], cell = '', quoted = false, line = 1, start = 1;
+  let row = [], q = [], cell = '', wasQ = false, quoted = false, line = 1, start = 1;
+  const push = () => { row.push(cell); q.push(wasQ); cell = ''; wasQ = false; };
+  // end: the last line the row uses (a quoted cell can hold line breaks). quoted: which cells were in quotes.
   const endRow = () => {
-    row.push(cell); cell = '';
-    if (row.some(c => c.trim() !== '')) rows.push({line: start, cells: row.map(c => c.trim())});
-    row = [];
+    push();
+    if (row.some(c => c.trim() !== '')) rows.push({line: start, end: line, cells: row.map(c => c.trim()), quoted: q});
+    row = []; q = [];
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -241,13 +254,32 @@ function parseTable(text) {
       if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
       else if (ch === '"') quoted = false;
       else { cell += ch; if (ch === '\n') line++; }
-    } else if (ch === '"' && cell.trim() === '') { cell = ''; quoted = true; }
-    else if (ch === delim) { row.push(cell); cell = ''; }
+    } else if (ch === '"' && cell.trim() === '') { cell = ''; quoted = true; wasQ = true; }
+    else if (ch === delim) push();
     else if (ch === '\n') { endRow(); line++; start = line; }
     else cell += ch;
   }
   endRow();
   return {delim, rows};
+}
+
+// Comma text only. An unquoted "90,000" splits into the cells "90" and "000". A run of cells that reads as one
+// number with thousands commas (1 to 3 digits not starting with 0, then groups of exactly 3, the last may carry
+// cents or a closing bracket), starting in a money column, with the row still valid once the run is joined,
+// means the row reads two ways. The message; null when it reads one way only.
+function twoWay(r, starts, width, need, name) {
+  const c = r.cells, open = /^[-+−]?\(?\$?[1-9]\d{0,2}$/, group = /^\d{3}$/, tail = /^\d{3}(\.\d*)?\)?$/, bare = i => i < c.length && !r.quoted[i];
+  for (const i of starts) {
+    if (i == null || !bare(i) || !open.test(c[i])) continue;
+    let j = i + 1;
+    while (bare(j) && group.test(c[j])) j++;
+    if (bare(j) && tail.test(c[j])) j++;
+    if (j - i < 2) continue;
+    const joined = c.slice(i, j).join(','), alt = [...c.slice(0, i), joined, ...c.slice(j)];
+    if (alt.length > width || need.some(k => !alt[k]) || Number.isNaN(parseNumber(joined))) continue;
+    return `Row ${r.line} reads two ways: ${joinAnd(c.slice(i, j).map((v, k) => `${name(i + k)} ${v}`))}, or ${name(i)} ${joined}.`;
+  }
+  return null;
 }
 
 // ---------- months and dates ----------
@@ -315,6 +347,7 @@ const FACTS = {
   notice_percent: ['noticepercent', 'percent', 'threshold'],
 };
 const factKey = c => Object.keys(FACTS).find(k => FACTS[k].includes(norm(c)));
+const factsHead = r => ['field', 'fact', 'key', 'item', 'parameter'].includes(norm(r.cells[0])) || norm(r.cells[1]) === 'value'; // a header row
 const MONEY_FACTS = ['estimated_cost', 'fee', 'total_value'];
 const RANGE = 'the clause prescriptions at FAR 52.232-20 and 52.232-22 allow';
 
@@ -331,13 +364,16 @@ function readTable(kind, text) {
     head.length === 1 && head[0].includes(';') ? 'This looks semicolon-separated. Paste the cells from Excel, or save the file with commas.'
       : `The header row reads: ${head.filter(Boolean).join(', ') || 'nothing'}. This table reads ${sc.reads}. Rename or add columns to match.`);
   out.has = {fee: 'fee' in idx, line: 'line' in idx};
+  const colName = i => Object.keys(idx).find(k => idx[k] === i) || head[i] || `column ${i + 1}`;
   for (const r of t.rows.slice(1)) {
     // An unquoted "600,000" splits into two cells; read as 600 it would be wrong with no sign, so the whole row is refused.
-    if (r.cells.slice(lastCol + 1).some(c => c !== '')) { out.errors.push({table: T, row: r.line, msg: 'This row has more cells than the header has columns.', fix: QUOTES}); continue; }
+    if (r.cells.slice(lastCol + 1).some(c => c !== '')) { out.errors.push({table: T, row: r.line, msg: 'This row has more cells than the header has columns.', fix: extraFix(r.cells.slice(lastCol + 1))}); continue; }
     const cell = k => k in idx ? (r.cells[idx[k]] || '') : '';
     const n0 = out.errors.length, err = (k, msg, fix) => out.errors.push({table: T, row: r.line, col: head[idx[k]], msg, fix});
     const key = cell(sc.key);
     if (TOTAL_ROW.test(key) || TOTAL_ROW.test(cell('line'))) { out.warnings.push({table: T, row: r.line, msg: `“${key || cell('line')}” looks like a total, so the row was left out.`}); continue; }
+    const two = t.delim === ',' && twoWay(r, [idx[sc.amt], idx.fee], lastCol + 1, [idx[sc.key], idx[sc.amt]], colName);
+    if (two) { out.errors.push({table: T, row: r.line, msg: two, fix: TWO_WAY}); continue; }
     const when = sc.key === 'date' ? parseDate(key) : parseMonth(key);
     if (when == null) err(sc.key, `The ${sc.key} is blank.`, sc.key === 'date' ? 'Enter the date as MM/DD/YYYY.' : 'Enter the month as MM/YYYY or Mon YYYY.');
     else if (when.err) err(sc.key, `“${key}” is not a ${sc.key} this page reads.`, when.err);
@@ -363,11 +399,12 @@ function readFacts(text) {
   let rows = parseTable(text).rows;
   // Fields named across the first row are a facts table turned on its side.
   if (rows.length && rows[0].cells.filter(factKey).length >= 2) { err(rows[0].line, null, 'The facts look turned on their side: the first row names fields across columns.', 'Put one field per row as field,value, for example estimated_cost,10400000 on one row and pop_end,09/30/2027 on the next.'); return out; }
-  if (rows.length && (['field', 'fact', 'key', 'item', 'parameter'].includes(norm(rows[0].cells[0])) || norm(rows[0].cells[1]) === 'value')) rows = rows.slice(1); // a header row
+  if (rows.length && factsHead(rows[0])) rows = rows.slice(1);
   if (!rows.length) { err(null, null, 'There are no contract facts.', 'Paste field,value rows, or load the sample.'); return out; }
   for (const r of rows) {
     const [k0, v = ''] = r.cells, key = factKey(k0);
-    if (r.cells.slice(2).some(c => c !== '')) { err(r.line, null, 'This row has more than two cells, field and value.', QUOTES); continue; }
+    // Facts are exactly two cells, so a split amount always shows as a third cell and never reads two ways.
+    if (r.cells.slice(2).some(c => c !== '')) { err(r.line, null, 'This row has more than two cells, field and value.', extraFix(r.cells.slice(2))); continue; }
     if (!key) { err(r.line, 'field', `“${k0}” is not a field this page reads.`, `Put one field per row as field,value, using: ${Object.keys(FACTS).join(', ')}.`); continue; }
     if (key in at) { err(r.line, 'field', `${key} is given twice, on rows ${at[key]} and ${r.line}.`, 'Keep one.'); continue; }
     at[key] = r.line;
@@ -437,7 +474,9 @@ function readAll(texts) {
     if (noCost.length) w('Funding actions', `Line${one(noCost) ? '' : 's'} ${joinAnd(noCost)} ha${one(noCost) ? 's' : 've'} funding and no cost.`);
   }
   if (!forecast.length && last - first < 2) { out.errors.push({table: 'Forecast', msg: 'There is nothing to project from.', fix: 'Add a forecast, or at least three months of actual cost.'}); return out; }
-  out.d = {facts: f, funding, actuals, forecast, has: {feeActual: tabs.actuals.has.fee, lines: tabs.funding.has.line || tabs.actuals.has.line, actualLines: tabs.actuals.has.line, forecastLines: tabs.forecast.has.line, fundingLines: tabs.funding.has.line}};
+  // Any amount with cents puts every money figure on the page in cents, so shown parts add up to shown totals.
+  const cents = [f.estimated_cost, f.fee, f.total_value, ...funding.flatMap(r => [r.amount, r.fee]), ...actuals.flatMap(r => [r.cost, r.fee]), ...tabs.forecast.rows.flatMap(r => [r.cost, r.fee])].some(hasCents);
+  out.d = {facts: f, funding, actuals, forecast, cents, has: {feeActual: tabs.actuals.has.fee, lines: tabs.funding.has.line || tabs.actuals.has.line, actualLines: tabs.actuals.has.line, forecastLines: tabs.forecast.has.line, fundingLines: tabs.funding.has.line}};
   return out;
 }
 
@@ -452,18 +491,55 @@ function readWhatIf(date, amount) {
   return out;
 }
 
-// ---------- which boxes still hold the sample ----------
+// ---------- which rows are the invented sample ----------
 const SAMPLE_WHATIF = {wd: '01/15/2027', wa: '1,500,000'};
-const PART = {facts: 'Contract facts', funding: 'Funding actions', actuals: 'Monthly actual cost', forecast: 'Monthly forecast', whatif: 'the what-if'};
-// mode: sample (nothing of the user's), own (nothing of the sample's) or mixed. parts: what still holds the sample.
+const KEYS = ['facts', 'funding', 'actuals', 'forecast'];
+const PART = {facts: 'Contract facts', funding: 'Funding actions', actuals: 'Actual cost', forecast: 'Forecast', whatif: 'the what-if'};
+const rowKey = r => { const c = [...r.cells]; while (c.length && c[c.length - 1] === '') c.pop(); return c.join('\u0001'); };
+const dataRows = (k, text) => { const rows = parseTable(text).rows; return k !== 'facts' ? rows.slice(1) : rows.length && factsHead(rows[0]) ? rows.slice(1) : rows; };
+let invented = null;
+// Each data row with invented: true when its cells, trimmed, equal a row of the sample or the template for that box.
+// Facts describe one contract, so the contract row decides: a box naming another contract holds no invented row,
+// and without a contract row only the money rows (estimated_cost, fee, total_value) can be invented.
+function markRows(k, text) {
+  invented = invented || Object.fromEntries(KEYS.map(b => [b, new Set([SAMPLES[b], TEMPLATES[b]].flatMap(t => dataRows(b, t)).map(rowKey))]));
+  const rows = dataRows(k, text), set = invented[k];
+  let is = r => set.has(rowKey(r));
+  if (k === 'facts') {
+    const c = rows.find(r => factKey(r.cells[0]) === 'contract');
+    if (c) { if (!set.has(rowKey(c))) is = () => false; } else is = r => MONEY_FACTS.includes(factKey(r.cells[0])) && set.has(rowKey(r));
+  }
+  return rows.map(r => ({...r, invented: is(r)}));
+}
+// mode: sample (every row and the what-if invented), own (none) or mixed. boxes: each box holding invented rows, with counts.
 function sampleState(texts, wd, wa) {
-  const same = k => String(texts[k] || '').trim() === SAMPLES[k].trim(), wiSet = !!(String(wd || '').trim() || String(wa || '').trim());
-  const wiSample = String(wd || '').trim() === SAMPLE_WHATIF.wd && String(wa || '').trim() === SAMPLE_WHATIF.wa;
-  const parts = [...Object.keys(SAMPLES).filter(same), ...(wiSample ? ['whatif'] : [])];
-  const own = Object.keys(SAMPLES).some(k => String(texts[k] || '').trim() && !same(k)) || (wiSet && !wiSample);
-  return {mode: !own ? 'sample' : parts.length ? 'mixed' : 'own', parts, names: parts.map(p => PART[p])};
+  wd = String(wd || '').trim(); wa = String(wa || '').trim();
+  const wiSample = wd === SAMPLE_WHATIF.wd && wa === SAMPLE_WHATIF.wa, wiOwn = !!(wd || wa) && !wiSample;
+  let mine = wiOwn ? 1 : 0, fake = wiSample ? 1 : 0;
+  const boxes = [];
+  for (const k of KEYS) {
+    const rows = markRows(k, texts[k] || ''), n = rows.filter(r => r.invented).length;
+    fake += n; mine += rows.length - n;
+    if (n) boxes.push({k, name: PART[k], n, of: rows.length});
+  }
+  const lines = [...boxes.map(b => `${b.name}: ${b.n} of ${b.of} row${b.of === 1 ? ' is' : 's are'} invented sample row${b.of === 1 ? '' : 's'}`), ...(wiSample ? ['The what-if is the sample’s'] : [])];
+  const names = [...boxes.map(b => `${b.name} (${b.n} of ${b.of} row${b.of === 1 ? '' : 's'})`), ...(wiSample ? [PART.whatif] : [])];
+  return {mode: !fake ? 'own' : !mine ? 'sample' : 'mixed', boxes, whatif: wiSample, lines, names};
 }
 const sampleNote = st => st.mode === 'sample' ? 'Sample data, invented. Not real figures.' : st.mode === 'mixed' ? `Includes invented sample data: ${joinAnd(st.names)}. Not real figures.` : '';
+// Remove exactly the invented rows, and a sample what-if. A box left with no data row is emptied, header and all.
+function clearSample(texts, wd, wa) {
+  const out = {};
+  for (const k of KEYS) {
+    const text = String(texts[k] || ''), rows = markRows(k, text), drop = rows.filter(r => r.invented);
+    if (!drop.length) { out[k] = text; continue; }
+    if (drop.length === rows.length) { out[k] = ''; continue; }
+    const gone = new Set(drop.flatMap(r => Array.from({length: r.end - r.line + 1}, (_, i) => r.line + i)));
+    out[k] = text.replace(/\r\n?/g, '\n').split('\n').filter((_, i) => !gone.has(i + 1)).join('\n');
+  }
+  const wiSample = String(wd || '').trim() === SAMPLE_WHATIF.wd && String(wa || '').trim() === SAMPLE_WHATIF.wa;
+  return {texts: out, wd: wiSample ? '' : wd, wa: wiSample ? '' : wa};
+}
 
 // ---------- the arithmetic ----------
 const ZERO = {cost: 0, fee: 0};
@@ -511,7 +587,10 @@ function analyze(d, o = {}) {
   const basis = avail(o.basis) ? o.basis : BASES.find(avail) || null, S = basis ? bases[basis] : run(null);
   const burn = b => !bases[b] ? null : b === 'forecast' ? (() => { const p = bases[b].months.filter(m => !m.actual && m.month <= popEnd); return p.length ? sum(p, m => m.cost + m.fee) / p.length : 0; })() : rates[b].cost + rates[b].fee;
   const fcEnd = d.forecast.length ? Math.max(...d.forecast.map(r => r.month)) : null;
-  return {facts: f, lof, P, N, last, first, end, popEnd, basis, bases, rates, burn: Object.fromEntries(BASES.map(b => [b, burn(b)])),
+  // Months the next N days reach, inside the period, with no forecast row: the test cannot be run on the forecast.
+  const missing = [];
+  if (basis === 'forecast') for (let i = last + 1; i <= popEnd && monthEnd(i - 1) < monthEnd(last) + N; i++) if (!fc.has(i)) missing.push(i);
+  return {facts: f, cents: !!d.cents, missing, lof, P, N, last, first, end, popEnd, basis, bases, rates, burn: Object.fromEntries(BASES.map(b => [b, burn(b)])),
     months: S.months, now: S.months.find(m => m.month === last), runOut: basis ? S.runOut : null, crossing: S.crossing, firstMet: S.firstMet, eac: S.eac, fcEnd,
     // A projection that stops before the period ends cannot give a total to set against the estimated cost.
     complete: basis !== 'forecast' || last >= popEnd || (fcEnd != null && fcEnd >= popEnd),
@@ -545,8 +624,15 @@ function byLine(d, basis) {
 // ---------- words ----------
 const money = v => v == null ? '–' : `${Math.round(v) < 0 ? MINUS : ''}$${Math.abs(Math.round(v)).toLocaleString('en-US')}`;
 const cents = v => v == null ? '–' : `${v < -0.004 ? MINUS : ''}$${Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
-// Parts and their total in one format: whole dollars when the rounded parts add to the rounded total, cents otherwise.
-const tied = (parts, total) => sum(parts, Math.round) === Math.round(total) ? money : cents;
+// One format for a whole analysis: cents when any input amount has cents, whole dollars otherwise.
+const fmt = r => r && r.cents ? cents : money;
+const shownAs = r => v => r && r.cents ? Math.round(v * 100) / 100 : Math.round(v);
+// A month's figures as shown. Each figure is rounded once; every sum or difference is worked from the rounded parts,
+// so the page never shows parts that do not add to their total.
+function shown(r, m = r.now) {
+  const q = shownAs(r), cost = q(m.cumCost), fee = q(m.cumFee), spend = q(cost + fee), funded = q(m.funded), test = q(m.test), line = q(m.line);
+  return {cost, fee, spend, funded, remaining: q(funded - spend), test, window: q(test - cost), line, base: q(m.base), gap: q(test - line)};
+}
 const pct = v => v == null ? 'n/a' : `${(v * 100).toFixed(1)}%`;
 const compact = v => { const a = Math.abs(v), s = v < 0 ? MINUS : ''; return a >= 1e6 ? `${s}$${+(a / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M` : a >= 1e3 ? `${s}$${+(a / 1e3).toFixed(0)}K` : `${s}$${Math.round(a)}`; };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -554,9 +640,20 @@ const clause = r => r.lof ? 'FAR 52.232-22, Limitation of Funds' : 'FAR 52.232-2
 
 // The notice arithmetic as shown: cost to date + next N days = test amount; base × percent = line.
 function noticeCalc(r) {
-  const n = r.now, m = tied([n.cumCost, n.window], n.test);
-  return {cost: m(n.cumCost), window: m(n.window), test: m(n.test), base: money(n.base), line: tied([n.line], n.line)(n.line), cents: m === cents,
-    against: r.lof ? `the ${money(n.base)} allotted for cost` : `the estimated cost of ${money(n.base)}`};
+  const s = shown(r), m = fmt(r);
+  return {cost: m(s.cost), window: m(s.window), test: m(s.test), base: m(s.base), line: m(s.line), gap: m(Math.abs(s.gap)), cents: !!r.cents,
+    against: r.lof ? `the ${m(s.base)} allotted for cost` : `the estimated cost of ${m(s.base)}`};
+}
+// The verdict under the arithmetic. No figure when the forecast lacks a month the test needs.
+function verdict(r) {
+  const n = r.now, k = noticeCalc(r);
+  if (r.missing.length) return `The test cannot be run: the forecast has no figure for ${monthList(r.missing)}, which the next ${r.N} days need. Add ${r.missing.length > 1 ? 'those months' : 'that month'} to the forecast, or pick a trailing average in Settings.`;
+  return `The test amount is ${k.gap} ${n.met ? 'over' : 'under'} the line (${pct(n.base ? n.test / n.base : null)} of ${r.lof ? 'allotted' : 'estimated cost'}).`;
+}
+// The figures in the summary tiles.
+function tiles(r) {
+  const s = shown(r), m = fmt(r), b = r.basis ? r.burn[r.basis] : null;
+  return {funded: m(s.funded), total: m(r.facts.total_value), spent: m(s.spend), cost: m(s.cost), fee: m(s.fee), remaining: m(s.remaining), burn: b == null ? '–' : m(b)};
 }
 
 function runOutText(r, b = r.basis) {
@@ -565,31 +662,33 @@ function runOutText(r, b = r.basis) {
   if (B.runOut == null) return `Funds last past ${monthLabel(r.end)}`;
   return B.runOut === r.last ? `Funds ran out by ${monthLabel(r.last)}` : `Funds run out in ${monthLabel(B.runOut)}`;
 }
-function headline(r) { return runOutText(r) || `Funds remaining ${money(r.now.remaining)}`; }
+function headline(r) { return runOutText(r) || `Funds remaining ${fmt(r)(shown(r).remaining)}`; }
 
 function noticeState(r) {
   const n = r.now, c = r.crossing, f = r.firstMet, also = f != null && (c == null || f < c) ? `; first met ${monthLabel(f)}` : '';
+  if (r.missing.length) return {met: false, blocked: true, text: `Notice test cannot be run: no forecast for ${monthList(r.missing)}`};
   if (n.met) return {met: true, text: `${c < r.last ? `Notice test met since ${monthLabel(c)}` : `Notice test met at ${monthLabel(r.last)}`}${also}`};
   if (c == null) return {met: false, text: `Below the notice line from ${monthLabel(r.last)} through ${monthLabel(r.end)}${also}`};
   return {met: false, text: f < c ? `Notice test met again at ${monthLabel(c)}; first met ${monthLabel(f)}` : `Notice test first met at ${monthLabel(c)}`};
 }
 
 function commentary(r, w, note) {
-  const n = r.now, out = [], name = r.facts.contract ? `${r.facts.contract}: as` : 'As', k = noticeCalc(r);
-  out.push(`${name} of ${dateLabel(monthEnd(r.last))}, ${money(n.spend)} of the ${money(n.funded)} funded has been spent (${pct(n.funded ? n.spend / n.funded : null)}), ${money(n.cumCost)} in cost and ${money(n.cumFee)} in fee. ${money(n.remaining)} remains.`);
+  const n = r.now, out = [], name = r.facts.contract ? `${r.facts.contract}: as` : 'As', k = noticeCalc(r), s = shown(r), money = fmt(r), q = shownAs(r);
+  out.push(`${name} of ${dateLabel(monthEnd(r.last))}, ${money(s.spend)} of the ${money(s.funded)} funded has been spent (${pct(n.funded ? n.spend / n.funded : null)}), ${money(s.cost)} in cost and ${money(s.fee)} in fee. ${money(s.remaining)} remains.`);
   const say = b => { const B = r.bases[b]; return B.runOut == null ? `funds last past ${monthLabel(r.end)}` : B.runOut === r.last ? 'funds have already run out' : `funds run out in ${monthLabel(B.runOut)}`; };
   if (r.basis) {
     const others = BASES.filter(b => b !== r.basis && r.bases[b]), B = r.bases[r.basis];
     out.push(`Under ${BASIS[r.basis]}, about ${money(r.burn[r.basis])} a month, ${say(r.basis)}${B.runOut != null && B.runOut < r.popEnd ? `, ${plural(r.popEnd - B.runOut, 'month')} before the period of performance ends` : ''}.${others.length ? ` Under ${others.map(b => `${BASIS[b]} (${money(r.burn[b])} a month) ${say(b)}`).join('; under ')}.` : ''}`);
   }
   const c = r.crossing, f = r.firstMet;
-  out.push(`For ${clause(r)}, cost to date plus the next ${r.N} days of cost is ${k.test}, ${pct(n.base ? n.test / n.base : null)} of ${k.against}, against a ${+(r.P * 100).toFixed(2)} percent line of ${k.line}. ${n.met
+  if (r.missing.length) out.push(`For ${clause(r)}, ${verdict(r).replace(/^The/, 'the')}`);
+  else out.push(`For ${clause(r)}, cost to date plus the next ${r.N} days of cost is ${k.test}, ${pct(n.base ? n.test / n.base : null)} of ${k.against}, against a ${+(r.P * 100).toFixed(2)} percent line of ${k.line}. ${n.met
     ? (c < r.last ? `The test has been met at every month-end since ${monthLabel(c)}.` : `The test is met at the end of ${monthLabel(r.last)}${r.last > r.first ? `, and was not met at the end of ${monthLabel(r.last - 1)}` : ''}.`)
     : c == null ? `The test is not met at any month-end from ${monthLabel(r.last)} through ${monthLabel(r.end)} under this burn.` : `Under this burn the test is ${f < c ? 'met again' : 'first met'} at the end of ${monthLabel(c)}.`}${f != null && (c == null || f < c) ? ` It was first met at the end of ${monthLabel(f)} and later fell below the line.` : ''}`);
   if (!r.lof) {
-    const diff = r.eac - r.facts.estimated_cost;
-    out.push(!r.complete ? `The forecast ends at ${monthLabel(r.fcEnd)}, before the period of performance ends, so the projected total cost is incomplete and is not compared with the estimated cost of ${money(r.facts.estimated_cost)}.`
-      : `Projected cost at the end of the period is ${money(r.eac)}, ${Math.round(diff) === 0 ? 'equal to' : `${money(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'}`} the estimated cost of ${money(r.facts.estimated_cost)}.`);
+    const eac = q(r.eac), est = q(r.facts.estimated_cost), diff = q(eac - est);
+    out.push(!r.complete ? `The forecast ends at ${monthLabel(r.fcEnd)}, before the period of performance ends, so the projected total cost is incomplete and is not compared with the estimated cost of ${money(est)}.`
+      : `Projected cost at the end of the period is ${money(eac)}, ${diff === 0 ? 'equal to' : `${money(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'}`} the estimated cost of ${money(est)}.`);
   }
   if (r.noticeD != null) out.push(`Paragraph (d) notice of further funds needed for the period through ${dateLabel(r.facts.funded_through.day)} falls on ${dateLabel(r.noticeD)}, sixty days before.`);
   if (w) out.push(whatIfText(r, w));
@@ -597,10 +696,11 @@ function commentary(r, w, note) {
 }
 
 function whatIfText(r, w) {
-  if (w.after) return `The planned action of ${money(w.amount)} is dated ${dateLabel(w.day)}, after the end of the period of performance on ${dateLabel(r.facts.pop_end.day)}, so it changes nothing here.`;
+  const money = fmt(r), amt = (r.cents || hasCents(w.amount) ? cents : money)(w.amount);
+  if (w.after) return `The planned action of ${amt} is dated ${dateLabel(w.day)}, after the end of the period of performance on ${dateLabel(r.facts.pop_end.day)}, so it changes nothing here.`;
   const a = runOutText(r), b = runOutText(w.r), from = Math.max(w.month, r.last), M = w.r.months.find(m => m.month === from);
   const nx = w.r.months.find(m => m.month >= from && m.met);
-  return `Adding ${money(w.amount)} on ${dateLabel(w.day)} changes “${a}” to “${b}” under ${BASIS[r.basis]}.${r.lof ? ` From ${monthLabel(from)} the notice line is ${money(M.line)}, and the test is ${nx ? `next met at ${monthLabel(nx.month)}` : `not met through ${monthLabel(w.r.end)}`}.` : ''}`;
+  return `Adding ${amt} on ${dateLabel(w.day)} changes “${a}” to “${b}” under ${BASIS[r.basis]}.${r.lof ? ` From ${monthLabel(from)} the notice line is ${money(M.line)}, and the test is ${nx ? `next met at ${monthLabel(nx.month)}` : `not met through ${monthLabel(w.r.end)}`}.` : ''}`;
 }
 
 // The draft states the numbers. Everything that needs a person's judgment is a bracketed blank.
@@ -623,12 +723,14 @@ function table(cols, rows) {
 }
 function monthsHTML(r) {
   const cols = [{h: 'Month'}, {h: 'Source', l: 1}, {h: 'Cost'}, {h: 'Fee'}, {h: 'Cumulative spend'}, {h: 'Funded'}, {h: 'Remaining'}, {h: `Cost to date + next ${r.N} days`}, {h: 'Notice line'}, {h: 'Test', l: 1, html: 1}];
-  return table(cols, r.months.map(m => ({cls: m.actual ? '' : 'proj', c: [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', money(m.cost), money(m.fee), money(m.spend), money(m.funded), money(m.remaining), money(m.test), money(m.line), m.met ? mark('r', '!', 'Met') : mark('n', '–', 'Not met')]})));
+  const money = fmt(r);
+  return table(cols, r.months.map(m => { const s = shown(r, m); return {cls: m.actual ? '' : 'proj', c: [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', money(m.cost), money(m.fee), money(s.spend), money(s.funded), money(s.remaining), money(s.test), money(s.line), m.met ? mark('r', '!', 'Met') : mark('n', '–', 'Not met')]}; }));
 }
 function linesHTML(L, r, d) {
   const hasSpend = L.some(l => l.spent != null), fc = r.basis === 'forecast' && !d.has.forecastLines;
   const cols = [{h: 'Line'}, {h: 'Funded'}, ...(hasSpend ? [{h: 'Spent to date'}, {h: 'Remaining'}, {h: 'Percent expended'}, {h: 'Run-out', l: 1}] : [])];
-  const rows = L.map(l => ({c: [l.ln, money(l.funded), ...(hasSpend ? [money(l.spent), money(l.remaining), pct(l.pct), l.runOut] : [])]}));
+  const money = fmt(r), q = shownAs(r);
+  const rows = L.map(l => ({c: [l.ln, money(l.funded), ...(hasSpend ? [money(l.spent), money(q(q(l.funded) - q(l.spent))), pct(l.pct), l.runOut] : [])]}));
   const note = !hasSpend ? 'Actual cost has no line column, so only funding is split by line.' : fc ? 'The forecast has no line column, so run-out by line needs a trailing average: pick one in Settings.' : `Run-out under ${BASIS[r.basis] || 'no burn'}, line by line.`;
   return {html: table(cols, rows), note};
 }
@@ -658,9 +760,10 @@ function chartSVG(r, W) {
   s += `<line id="cur" x1="0" x2="0" y1="${top}" y2="${H - bot}" stroke="var(--ink)" stroke-opacity=".35" display="none"/>`;
   return {svg: s, h: H, x, n};
 }
-function exportSVG(r) {
-  const W = 1000, g = chartSVG(r, W), css = 'text{font:13px system-ui,sans-serif;fill:#56606c}text.v{font-weight:800;fill:#c9302c}';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${g.h + 40}" viewBox="0 -40 ${W} ${g.h + 40}" style="--bg:#fff;--ink:#101418;--slate:#56606c;--rule:#e3e6ea;--panel:#f6f7f9;--violet:#6f56d9;--red:#c9302c"><style>${css}</style><rect y="-40" width="100%" height="100%" fill="#fff"/><text x="10" y="-16" style="font-size:18px;font-weight:800;fill:#101418">${esc(`${r.facts.contract || 'Contract'}: funded value and cumulative spend. ${headline(r)}.`)}</text>${g.svg}</svg>`;
+// note: the sample note, carried by every export while any invented row remains.
+function exportSVG(r, note) {
+  const W = 1000, g = chartSVG(r, W), top = note ? 62 : 40, css = 'text{font:13px system-ui,sans-serif;fill:#56606c}text.v{font-weight:800;fill:#c9302c}';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${g.h + top}" viewBox="0 -${top} ${W} ${g.h + top}" style="--bg:#fff;--ink:#101418;--slate:#56606c;--rule:#e3e6ea;--panel:#f6f7f9;--violet:#6f56d9;--red:#c9302c"><style>${css}</style><rect y="-${top}" width="100%" height="100%" fill="#fff"/>${note ? `<text x="10" y="-40" style="font-size:14px;font-weight:800;fill:#c9302c">${esc(note)}</text>` : ''}<text x="10" y="-16" style="font-size:18px;font-weight:800;fill:#101418">${esc(`${r.facts.contract || 'Contract'}: funded value and cumulative spend. ${headline(r)}.`)}</text>${g.svg}</svg>`;
 }
 
 // ---------- exports (as in Bridge) ----------
@@ -671,7 +774,7 @@ const safeCell = v => {
 };
 const toTSV = rows => rows.map(r => r.map(safeCell).join('\t')).join('\n');
 const toCSV = rows => rows.map(r => r.map(v => { const s = safeCell(v); return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\n');
-const monthRows = r => [['Month', 'Source', 'Cost', 'Fee', 'Cumulative cost', 'Cumulative spend', 'Funded', 'Remaining', `Cost to date + next ${r.N} days`, 'Notice line', 'Test met'],
+const monthRows = (r, note) => [...(note ? [[note]] : []), ['Month', 'Source', 'Cost', 'Fee', 'Cumulative cost', 'Cumulative spend', 'Funded', 'Remaining', `Cost to date + next ${r.N} days`, 'Notice line', 'Test met'],
   ...r.months.map(m => [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', m.cost, m.fee, m.cumCost, m.spend, m.funded, m.remaining, m.test, m.line, m.met ? 'Yes' : 'No'])];
 
 // ---------- samples: invented contract, invented numbers ----------
@@ -728,14 +831,14 @@ forecast: `month,line,cost,fee
 };
 
 return {parseNumber, readMoney, parseTable, parseDate, parseMonth, readTable, readFacts, readAll, readWhatIf, analyze, whatIf, byLine, windowCost, monthLabel, dateLabel, monthEnd, ym, dim,
-  esc, joinAnd, money, cents, tied, pct, compact, clause, noticeCalc, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, draftHTML, sampleState, sampleNote,
+  esc, joinAnd, money, cents, fmt, shown, shownAs, pct, compact, clause, noticeCalc, verdict, tiles, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, draftHTML, sampleState, sampleNote, clearSample, markRows, twoWay,
   mark, monthsHTML, linesHTML, chartSVG, exportSVG, safeCell, toTSV, toCSV, monthRows, SAMPLES, SAMPLE_WHATIF, TEMPLATES, BASES, BASIS, PART};
 })();
 if (typeof module !== 'undefined') module.exports = HeadroomCore;
 </script>
 <script>
 {
-const C = HeadroomCore, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], esc = C.esc, M$ = C.money;
+const C = HeadroomCore, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], esc = C.esc;
 // Inside a sandboxed frame (an embedded preview) downloads and printing are refused, so those buttons give way to copy.
 const framed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
 const KEYS = ['facts', 'funding', 'actuals', 'forecast'], BOX = {'Contract facts': 'facts', 'Funding actions': 'funding', 'Actual cost': 'actuals', 'Forecast': 'forecast'};
@@ -794,7 +897,8 @@ function tip(k) {
   view.k = k;
   const add = (tag, txt) => { const e = document.createElement(tag); e.textContent = txt; t.append(e); };
   t.textContent = '';
-  add('b', C.monthLabel(m.month)); add('div', `Funded ${M$(m.funded)}`); add('div', `Spent ${M$(m.spend)} (${m.actual ? 'actual' : 'projected'})`); add('div', `Remaining ${M$(m.remaining)}`);
+  const s = C.shown(view.r, m), M$ = C.fmt(view.r);
+  add('b', C.monthLabel(m.month)); add('div', `Funded ${M$(s.funded)}`); add('div', `Spent ${M$(s.spend)} (${m.actual ? 'actual' : 'projected'})`); add('div', `Remaining ${M$(s.remaining)}`);
   const cx = g.x(k + 1);
   cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.removeAttribute('display');
   t.hidden = false;
@@ -840,30 +944,30 @@ function paint() {
   const v = view = compute();
   paintMsgs(v);
   if (v.rd.errors.length) return errorPanel(v.rd.errors);
-  const r = v.r, n = r.now, f = r.facts, ns = C.noticeState(r), pc = +(r.P * 100).toFixed(2), k = C.noticeCalc(r), st = v.st;
+  const r = v.r, n = r.now, f = r.facts, ns = C.noticeState(r), pc = +(r.P * 100).toFixed(2), k = C.noticeCalc(r), st = v.st, M$ = C.fmt(r), q = C.shownAs(r), T = C.tiles(r);
   v.draft = C.draftNotice(r, v.note); v.cmt = C.commentary(r, v.w, v.note);
   const ref = !r.complete ? `For reference only: the forecast ends at ${C.monthLabel(r.fcEnd)}, before the period of performance ends, so there is no complete projected total.`
-    : `For reference only: projected cost through ${C.dateLabel(f.pop_end.day)} under ${C.BASIS[r.basis] || 'actuals only'} is ${M$(r.eac)}${r.lof ? `, ${M$(Math.abs(r.eac - n.allot))} ${r.eac >= n.allot ? 'more' : 'less'} than is allotted for cost now` : ''}.`;
+    : `For reference only: projected cost through ${C.dateLabel(f.pop_end.day)} under ${C.BASIS[r.basis] || 'actuals only'} is ${M$(q(r.eac))}${r.lof ? `, ${M$(Math.abs(q(q(r.eac) - q(n.allot))))} ${q(r.eac) >= q(n.allot) ? 'more' : 'less'} than is allotted for cost now` : ''}.`;
   const tile = (label, val, sub) => `<div class="kpi"><span>${esc(label)}</span><b>${val}</b>${sub ? `<i>${esc(sub)}</i>` : ''}</div>`;
   const B = r.basis && r.bases[r.basis], soon = B && B.runOut != null && B.runOut < r.popEnd;
   const lead = !B ? 'No burn is available to project from.' : B.runOut == null ? `under ${C.BASIS[r.basis]}, with ${M$(B.end.remaining)} left at ${C.monthLabel(r.end)}.` : `under ${C.BASIS[r.basis]}${soon ? `, ${r.popEnd - B.runOut} month${r.popEnd - B.runOut === 1 ? '' : 's'} before the period of performance ends` : ''}.`;
   const runRow = b => { const t = C.runOutText(r, b); return `<tr><td>${esc(C.BASIS[b].replace(/^the /, '').replace(/^./, c => c.toUpperCase()))}</td><td>${r.bases[b] ? M$(r.burn[b]) : '–'}</td><td class="l">${t ? esc(t.replace(/^Funds /, '').replace(/^./, c => c.toUpperCase())) : `Needs ${b === 'forecast' ? 'a forecast' : `${b === 't3' ? 3 : 6} months of actuals`}`}</td></tr>`; };
-  const lt = v.lines && C.linesHTML(v.lines, r, v.rd.d), sp = n.spend, sm = C.tied([n.cumCost, n.cumFee], sp);
-  const who = st.mode === 'sample' ? 'Sample data, invented' : st.mode === 'mixed' ? 'Sample, edited' : 'Your data';
+  const lt = v.lines && C.linesHTML(v.lines, r, v.rd.d);
+  const who = st.mode === 'sample' ? 'Sample data, invented' : st.mode === 'mixed' ? 'Includes invented sample data' : 'Your data';
   $('#out').innerHTML = `
-  ${st.mode === 'mixed' ? `<section class="band tight" style="padding-top:clamp(20px,3vw,40px)"><div class="wrap"><div class="msg" role="status" style="margin:0"><b>Sample data is mixed into this analysis.</b><span>${esc(C.joinAnd(st.names).replace(/^./, c => c.toUpperCase()))} still hold${st.names.length > 1 ? '' : 's'} the invented sample. The figures below include ${st.names.length > 1 ? 'them' : 'it'}.</span><div class="tools"><button class="btn primary" type="button" data-act="clearsample">Clear the sample parts and rebuild</button></div></div></div></section>` : ''}
+  ${st.mode === 'mixed' ? `<section class="band tight" style="padding-top:clamp(20px,3vw,40px)"><div class="wrap"><div class="msg" role="status" style="margin:0"><b>Includes invented sample data.</b><ul>${st.lines.map(l => `<li>${esc(l)}.</li>`).join('')}</ul><span>The figures below include ${st.lines.length > 1 ? 'them' : 'it'}. Clearing removes only those rows; what you typed stays.</span><div class="tools"><button class="btn primary" type="button" data-act="clearsample">Clear the sample parts and rebuild</button></div></div></div></section>` : ''}
   <section class="band"><div class="wrap hero">
     <div class="slab">
       <div class="who">${esc(who)} · ${esc(f.contract || 'Contract')} · ${f.funding === 'incremental' ? 'incrementally funded' : 'fully funded'}</div>
       <h1>${esc(C.headline(r))}</h1>
       <p class="lead">${esc(lead)}</p>
-      <div class="tone">${ns.met ? '<span class="dn" aria-hidden="true">!</span>' : '<span class="up" aria-hidden="true">✓</span>'}${esc(ns.text)}</div>
+      <div class="tone">${ns.met || ns.blocked ? '<span class="dn" aria-hidden="true">!</span>' : '<span class="up" aria-hidden="true">✓</span>'}${esc(ns.text)}</div>
       <div class="kpis">
-        ${tile(`Funded at ${C.monthLabel(r.last)}`, M$(n.funded), `of ${M$(f.total_value)} total value`)}
-        ${tile('Spent to date', sm(sp), `cost ${sm(n.cumCost)}, fee ${sm(n.cumFee)}`)}
-        ${tile('Funds remaining', M$(n.remaining), '')}
+        ${tile(`Funded at ${C.monthLabel(r.last)}`, T.funded, `of ${T.total} total value`)}
+        ${tile('Spent to date', T.spent, `cost ${T.cost}, fee ${T.fee}`)}
+        ${tile('Funds remaining', T.remaining, '')}
         ${tile('Percent expended', C.pct(n.funded ? n.spend / n.funded : null), 'spent ÷ funded')}
-        ${tile('Monthly burn', B ? M$(r.burn[r.basis]) : '–', r.basis ? C.BASIS[r.basis].replace(/^the /, '') : 'none')}
+        ${tile('Monthly burn', T.burn, r.basis ? C.BASIS[r.basis].replace(/^the /, '') : 'none')}
         ${tile(`${pc}% notice line`, k.line, `test amount ${k.test}`)}
       </div>
     </div>
@@ -890,8 +994,8 @@ function paint() {
         <dt>${r.lof ? 'Allotted for cost (funding less fee portions)' : 'Estimated cost, exclusive of fee'}</dt><dd>${k.base}</dd>
         <dt>× ${pc}% = notice line</dt><dd>${k.line}</dd>
       </dl>
-      ${k.cents ? '<p class="sub">Shown in cents, because whole dollars rounded on their own would not add up.</p>' : ''}
-      <p class="verdict">${ns.met ? C.mark('r', '!', '') : C.mark('g', '✓', '')}<span>${esc(`The test amount is ${C.tied([n.test], n.test)(Math.abs(n.test - n.line))} ${n.met ? 'over' : 'under'} the line (${C.pct(n.base ? n.test / n.base : null)} of ${r.lof ? 'allotted' : 'estimated cost'}).`)}</span></p>
+      ${k.cents ? '<p class="sub">Shown in cents, because the data has cents.</p>' : ''}
+      <p class="verdict">${ns.met || ns.blocked ? C.mark('r', '!', '') : C.mark('g', '✓', '')}<span>${esc(C.verdict(r))}</span></p>
       <p class="sub">${esc(ns.text)}. Cost only, no fee. The next ${r.N} days use ${esc(C.BASIS[r.basis] || 'no burn')}. Each month’s test is in the monthly table.</p>
     </div>
     <div class="pane"><h2>Run-out</h2>
@@ -972,14 +1076,15 @@ document.addEventListener('click', async e => {
     else if (act === 'clearwhatif') { S.wd = S.wa = ''; $('#wd').value = $('#wa').value = ''; render(); } // the data boxes keep any unbuilt typing
     else if (act === 'clearsample') {
       const t = boxes();
-      for (const p of view.st.parts) if (p === 'whatif') S.wd = S.wa = ''; else t[p] = '';
-      load(t);
+      const c = C.clearSample(t, S.wd, S.wa);
+      S.wd = c.wd; S.wa = c.wa;
+      load(c.texts);
     }
     else if (act === 'copycmt') await copyText(view.cmt.join('\n\n'), b);
     else if (act === 'copydraft') await copyText(view.draft, b);
-    else if (act === 'copymonths') await copyText(C.toTSV(C.monthRows(view.r)), b);
-    else if (act === 'csvmonths') download('headroom-months.csv', 'text/csv', C.toCSV(C.monthRows(view.r)));
-    else if (act === 'svg') download('headroom-chart.svg', 'image/svg+xml', C.exportSVG(view.r));
+    else if (act === 'copymonths') await copyText(C.toTSV(C.monthRows(view.r, view.note)), b);
+    else if (act === 'csvmonths') download('headroom-months.csv', 'text/csv', C.toCSV(C.monthRows(view.r, view.note)));
+    else if (act === 'svg') download('headroom-chart.svg', 'image/svg+xml', C.exportSVG(view.r, view.note));
     else if (act === 'print') window.print();
   } catch (err) { flash(b, 'That did not work'); }
 });
