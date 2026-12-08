@@ -136,12 +136,12 @@ test('what-if: a planned action moves the run-out and the notice line', () => {
 
 test('what-if refusals name the field and the fix', () => {
   const a = C.readWhatIf('15/06/2027', '300').errors;
-  assert.equal(a.length, 1); assert.equal(a[0].col, 'date'); assert.match(a[0].fix, /day first/);
+  assert.equal(a.length, 1); assert.equal(a[0].field, 'date'); assert.match(a[0].fix, /day first/);
   const b = C.readWhatIf('06/15/2027', '1,5').errors;
-  assert.equal(b[0].col, 'amount'); assert.match(b[0].fix, /US format/);
+  assert.equal(b[0].field, 'amount'); assert.match(b[0].fix, /US format/);
   assert.match(C.readWhatIf('', '300').errors[0].msg, /no date/);
   assert.match(C.readWhatIf('06/15/2027', '').errors[0].msg, /no amount/);
-  assert.equal(C.readWhatIf('06/15/2027', '0').errors[0].col, 'amount');
+  assert.equal(C.readWhatIf('06/15/2027', '0').errors[0].field, 'amount');
 });
 
 test('per line: funding, spend and trailing run-out for each line', () => {
@@ -151,10 +151,10 @@ test('per line: funding, spend and trailing run-out for each line', () => {
   assert.equal(label(C.analyze(rd.d, {basis: 'forecast'}).runOut), 'Jun 2027');
   const L = C.byLine(rd.d, 't3');
   // 0001: spent 210 of 400, average 70: 280, 350, 420 ≥ 400 in June. 0002: spent 90 of 200, average 30: 120, 150, 180, 210 in July.
-  assert.deepEqual(L.map(l => [l.ln, l.funded, l.spent, l.remaining, label(l.runOut)]), [['0001', 400, 210, 190, 'Jun 2027'], ['0002', 200, 90, 110, 'Jul 2027']]);
+  assert.deepEqual(L.map(l => [l.ln, l.funded, l.spent, l.remaining, l.runOut]), [['0001', 400, 210, 190, 'Jun 2027'], ['0002', 200, 90, 110, 'Jul 2027']]);
   near(L[0].pct, 0.525);
   // The forecast has no line column, so there is no forecast run-out by line.
-  assert.deepEqual(C.byLine(rd.d, 'forecast').map(l => l.runOut), [undefined, undefined]);
+  assert.deepEqual(C.byLine(rd.d, 'forecast').map(l => l.runOut), ['No forecast by line', 'No forecast by line']);
   assert.equal(C.byLine(load().d, 'forecast'), null, 'no line column anywhere: no per-line view');
 });
 
@@ -190,7 +190,7 @@ test('refusals name the table, row, column and fix', () => {
     [{actuals: 'month,cost\nSmarch 2027,90\n'}, 'Actual cost', 2, 'month', /MM\/YYYY/],
     [{actuals: 'month,cost\n01/2027,abc\n'}, 'Actual cost', 2, 'cost', /US format/],
     [{forecast: 'month,cost\n04/2027,(-5)\n'}, 'Forecast', 2, 'cost', /US format/],
-    [{facts: FACTS('incremental', 'colour,blue\n')}, 'Contract facts', 6, 'field', /Use one of/],
+    [{facts: FACTS('incremental', 'colour,blue\n')}, 'Contract facts', 6, 'field', /one field per row/],
     [{facts: FACTS('incremental', 'fee,5\n')}, 'Contract facts', 6, 'field', /Keep one/],
     [{facts: FACTS('sometimes')}, 'Contract facts', 5, 'value', /incremental or full/],
     [{facts: FACTS('incremental', 'notice_days,100\n')}, 'Contract facts', 6, 'value', /30 to 90/],
@@ -241,10 +241,20 @@ test('the sample reads cleanly and tells a consistent story', () => {
   const rd = C.readAll(C.SAMPLES);
   assert.deepEqual(rd.errors, []); assert.deepEqual(rd.warnings, []);
   const r = C.analyze(rd.d, {basis: 'forecast'});
-  // Cost 4,405,000 (line 0001) + 957,000 (line 0002) = 5,362,000; fee at 7% = 375,340. Funded 8,400,000; allotted for cost 8,400,000 − 588,000 = 7,812,000.
+  // Line 0001 cost Oct 2025 to Nov 2026, in thousands: 210+240+270+290+300+310+320+330+335+340+350+360+370+380 = 4,405.
+  // Line 0002: 50+55+60+62+64+66+68+70+72+74+76+78+80+82 = 957. Cost 5,362,000; fee at 7% = 375,340.
+  // Funded 2.8M+0.7M+1.9M+0.5M+2.0M+0.5M = 8,400,000; fee portions 196+49+133+35+140+35 = 588K; allotted for cost 7,812,000; line 0.75 × that = 5,859,000.
+  // Remaining 8,400,000 − 5,737,340 = 2,662,660. Forecast spend (cost × 1.07) Dec 545.7K, Jan 558.54K, Feb 571.38K, Mar 583.15K: 2,258.77K by Mar, under 2,662.66K;
+  // Apr adds 589.57K for 2,848.34K, over: run-out Apr 2027. Test at Oct 2026: 4,900K + Nov 462K (30 days) + 30/31 × Dec 510K (493.55K) = 5,855.55K, under 5,859K;
+  // at Nov 2026: 5,362K + Dec 510K (31 days) + 29/31 × Jan 522K (488.32K) = 6,360.32K, over: met at Nov 2026. Earlier, at Jul 2026: 3,586K + Aug 426K (31 days)
+  // + 29/30 × Sep 438K (423.4K) = 4,435.4K, over that month's line of 0.75 × (5,900K − 413K) = 4,115.25K. Aug funding raised the line and cleared it.
   near(r.now.cumCost, 5362000); near(r.now.cumFee, 375340); near(r.now.funded, 8400000); near(r.now.base, 7812000); near(r.now.line, 5859000);
   assert.equal(C.headline(r), 'Funds run out in Apr 2027');
-  assert.equal(label(r.crossing), 'Nov 2026');
+  assert.equal(label(r.crossing), 'Nov 2026'); near(r.now.test, 6360322.58, 'test at Nov 2026');
+  near(r.months.find(m => m.month === M('Oct 2026')).test, 5855548.39, 'test at Oct 2026');
+  near(r.months.find(m => m.month === M('Jul 2026')).test, 4435400, 'test at Jul 2026');
+  assert.equal(label(r.firstMet), 'Jul 2026');
+  assert.equal(C.noticeState(r).text, 'Notice test met at Nov 2026; first met Jul 2026');
   for (const b of C.BASES) assert.ok(r.bases[b], b);
   assert.equal(C.parseTable(C.TEMPLATES.facts).rows.length > 1, true);
   assert.deepEqual(C.readAll(C.TEMPLATES).errors, []);
@@ -264,4 +274,196 @@ test('exports keep numbers as numbers and guard text against formulas', () => {
   assert.equal(C.safeCell(496.7741935), '496.77');
   assert.equal(C.safeCell('=HYPERLINK("x")'), `'=HYPERLINK("x")`);
   assert.equal(C.toCSV([['a,b', 1]]), '"a,b",1');
+});
+
+// ---------- fix round 1 ----------
+const REPRO = {
+  facts: 'field,value\ncontract,Invented\nestimated_cost,1000000\nfee,0\npop_end,12/31/2027\nfunding,incremental\n',
+  funding: 'date,amount\n01/04/2027,600000\n',
+  actuals: 'month,cost\n01/2027,90000\n02/2027,100000\n03/2027,110000\n',
+};
+const QUOTES = 'A number with thousands commas must be in quotes in comma-separated text, such as "600,000", or write 600000. Pasting cells from Excel avoids this.';
+
+test('H1: an unquoted thousands comma refuses the row in every table', () => {
+  // "01/04/2027,600,000" splits into three cells under a two-column header; read as 600 it would be off by 1,000 times.
+  for (const [t, table, row] of [[{funding: 'date,amount\n01/04/2027,600,000\n'}, 'Funding actions', 2], [{actuals: 'month,cost\n01/2027,90,000\n02/2027,100\n03/2027,110\n'}, 'Actual cost', 2],
+    [{forecast: 'month,cost\n04/2027,100,000\n'}, 'Forecast', 2], [{facts: FACTS().replace('fee,0', 'fee,728,000')}, 'Contract facts', 3]]) {
+    const e = firstError(t);
+    assert.deepEqual([e.table, e.row, e.fix], [table, row, QUOTES], JSON.stringify(t));
+  }
+  // In quotes, or in tab-separated text from Excel, the same number reads in full.
+  near(load({funding: 'date,amount\n01/04/2027,"600,000"\n'}).d.funding[0].amount, 600000);
+  near(load({funding: 'date\tamount\n01/04/2027\t600,000\n'}).d.funding[0].amount, 600000);
+  assert.match(html, /must be in quotes, such as "600,000"/, 'the page hint says typed commas need quotes');
+});
+
+test('H2: sample parts are named whenever they mix with the user\'s data', () => {
+  const W = C.SAMPLE_WHATIF, S = C.SAMPLES;
+  assert.equal(C.sampleState(S, W.wd, W.wa).mode, 'sample');
+  assert.equal(C.sampleState({...S, forecast: ''}, '', '').mode, 'sample', 'clearing an optional part keeps it a sample');
+  // Repro 02: own facts, funding and actuals; the sample forecast and what-if left in place.
+  const texts = {facts: 'field,value\ncontract,Invented B\nestimated_cost,2000000\nfee,0\npop_end,09/30/2027\nfunding,incremental\n',
+    funding: 'date,amount\n10/01/2026,1200000\n', actuals: 'month,cost\n10/2026,100000\n11/2026,120000\n', forecast: S.forecast};
+  const st = C.sampleState(texts, W.wd, W.wa), note = C.sampleNote(st);
+  assert.deepEqual([st.mode, st.parts, st.names], ['mixed', ['forecast', 'whatif'], ['Monthly forecast', 'the what-if']]);
+  assert.equal(note, 'Includes invented sample data: Monthly forecast and the what-if. Not real figures.');
+  const rd = C.readAll(texts), r = C.analyze(rd.d, {basis: 'forecast'}), w = C.whatIf(rd.d, r, C.readWhatIf(W.wd, W.wa).extra);
+  assert.equal(C.commentary(r, w, note)[0], note, 'the commentary starts with the note');
+  assert.ok(C.draftNotice(r, note).startsWith(`${note}\n\n[Date]`), 'the draft notice starts with the note');
+  assert.equal(C.sampleState({...texts, forecast: ''}, '', '').mode, 'own');
+  assert.equal(C.sampleNote(C.sampleState({...texts, forecast: ''}, '', '')), '');
+  // Exploring the sample: one number edited still builds. Oct 2025 line 0001 cost 210,000 → 211,000, so cost to date 5,362,000 + 1,000.
+  const edited = {...S, actuals: S.actuals.replace('10/2025,0001,210000', '10/2025,0001,211000')}, es = C.sampleState(edited, W.wd, W.wa);
+  assert.deepEqual([es.mode, es.parts], ['mixed', ['facts', 'funding', 'forecast', 'whatif']]);
+  near(C.analyze(C.readAll(edited).d, {basis: 'forecast'}).now.cumCost, 5363000);
+});
+
+test('H3: a line with no forecast rows and no trailing average has no run-out, and nothing throws', () => {
+  // Repro 03, second build: Jan rows gone, so actuals are Feb and Mar only (no 3-month average); line 0003 has funding and no forecast.
+  const rd = C.readAll({facts: REPRO.facts, funding: 'date,line,amount\n01/04/2027,0001,400000\n01/04/2027,0002,200000\n02/10/2027,0003,300000\n',
+    actuals: 'month,line,cost\n02/2027,0001,60000\n03/2027,0001,70000\n02/2027,0002,30000\n03/2027,0002,30000\n',
+    forecast: 'month,line,cost\n04/2027,0001,70000\n05/2027,0001,70000\n04/2027,0002,30000\n'});
+  assert.deepEqual(rd.errors, []);
+  assert.equal(rd.warnings.map(x => x.msg).find(m => m.includes('0003')), 'Line 0003 has funding and no cost.');
+  // 0001: 60K + 70K = 130K spent; forecast 70K Apr and May takes it to 270K of 400K, then zero: lasts past Dec 2027.
+  // 0002: 60K spent; Apr 30K makes 90K of 200K. 0003: nothing spent, nothing to project.
+  assert.deepEqual(C.byLine(rd.d, 'forecast').map(l => [l.ln, l.funded, l.spent, l.remaining, l.runOut]),
+    [['0001', 400000, 130000, 270000, 'Past Dec 2027'], ['0002', 200000, 60000, 140000, 'Past Dec 2027'], ['0003', 300000, 0, 300000, 'No forecast for this line']]);
+  assert.match(html, /catch \(err\) \{\n\s+view = \{\};/, 'a failed build clears the results');
+});
+
+test('H4: the chart markup and the SVG export have no attribute without a value', () => {
+  const bare = svg => (svg.match(/<[^>]+>/g) || []).filter(t => t.replace(/^<\/?[\w:-]+/, '').replace(/\s+[\w:-]+="[^"]*"/g, '').replace(/\s*\/?>$/, '').trim() !== '');
+  for (const r of [C.analyze(load().d, {basis: 'forecast'}), C.analyze(C.readAll(C.SAMPLES).d, {basis: 'forecast'})]) {
+    const svg = C.exportSVG(r);
+    assert.deepEqual(bare(svg), []);
+    assert.deepEqual(bare(C.chartSVG(r, 320).svg), []);
+    assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"') && !/NaN|undefined/.test(svg));
+    assert.match(svg, /<line id="cur"[^>]* display="none"\/>/);
+  }
+});
+
+test('M1: a forecast that starts late or skips a month is named', () => {
+  // Repro 04: forecast starts May 2027, so April counts as zero. Test at Mar: 300,000 + Apr 0 + 30/31 × 100,000 = 396,774.19 (496,774.19 with April filled).
+  const rd = load({...REPRO, forecast: 'month,cost\n' + [5, 6, 7, 8, 9, 10, 11, 12].map(m => `${String(m).padStart(2, '0')}/2027,100000`).join('\n') + '\n'});
+  assert.ok(rd.warnings.some(w => w.msg === 'The forecast starts at May 2027, after Apr 2027, the month after the last actual. Apr 2027 counts as zero.'));
+  near(C.analyze(rd.d, {basis: 'forecast'}).now.test, 396774.19);
+  const gap = load({forecast: 'month,cost\n04/2027,100\n06/2027,100\n09/2027,100\n'});
+  assert.ok(gap.warnings.some(w => w.msg === 'The forecast has no row for May 2027, Jul 2027 and Aug 2027, so those months count as zero.'));
+});
+
+test('M2: a fully funded contract gets no paragraph (d) date', () => {
+  // Repro 05.
+  const rd = load({...REPRO, facts: REPRO.facts.replace('incremental', 'full') + 'funded_through,06/30/2027\n', funding: 'date,amount\n01/04/2027,1000000\n', forecast: ''});
+  assert.ok(rd.warnings.some(w => w.msg.startsWith('funded_through is not used under Limitation of Cost.')));
+  const r = C.analyze(rd.d, {basis: 't3'});
+  assert.equal(r.noticeD, null);
+  assert.ok(!C.commentary(r).some(p => p.includes('Paragraph (d)')));
+});
+
+test('M3: line ids that do not match are named, and a line without funding has no run-out', () => {
+  // Repro 06: funding on 0001, cost on 1. The page does not guess that 1 means 0001.
+  const rd = load({...REPRO, funding: 'date,line,amount\n01/04/2027,0001,600000\n', actuals: 'month,line,cost\n01/2027,1,90000\n02/2027,1,100000\n03/2027,1,110000\n', forecast: ''});
+  const msgs = rd.warnings.map(w => w.msg);
+  assert.ok(msgs.includes('Line 1 has cost and no funding. Line ids must match exactly: 1 and 0001 are different lines.'));
+  assert.ok(msgs.includes('Line 0001 has funding and no cost.'));
+  // Line 1: 300,000 spent against no funding. Line 0001: 600,000 funded, nothing spent, a zero average: never runs out.
+  assert.deepEqual(C.byLine(rd.d, 't3').map(l => [l.ln, l.funded, l.spent, l.pct, l.runOut]), [['0001', 600000, 0, 0, 'Past Dec 2027'], ['1', 0, 300000, null, 'No funding on this line']]);
+  const none = load({...REPRO, actuals: 'month,line,cost\n01/2027,1,90000\n02/2027,1,100000\n03/2027,1,110000\n', forecast: ''});
+  assert.ok(none.warnings.some(w => w.msg === 'Line 1 has cost and no funding, because funding actions have no line column. Line ids must match exactly: 1 and 0001 are different lines.'));
+});
+
+test('M4: Limitation of Cost states under or over only on a complete projection', () => {
+  const full = {facts: FACTS('full'), funding: 'date,amount\n01/04/2027,1000\n'};
+  // Forecast stops at Jun 2027, six months before the period ends: no total to compare.
+  const short = C.analyze(load({...full, forecast: 'month,cost\n04/2027,100\n05/2027,100\n06/2027,100\n'}).d, {basis: 'forecast'});
+  assert.equal(short.complete, false);
+  assert.ok(C.commentary(short).includes('The forecast ends at Jun 2027, before the period of performance ends, so the projected total cost is incomplete and is not compared with the estimated cost of $1,000.'));
+  assert.ok(!C.commentary(short).some(p => /\b(under|over) the estimated cost/.test(p)));
+  // The 3-month average runs to the end: 300 + 9 × 100 = 1,200, $200 over.
+  assert.ok(C.commentary(C.analyze(load({...full, forecast: ''}).d, {basis: 't3'})).some(p => p.includes('$1,200, $200 over the estimated cost of $1,000')));
+  // Apr to Oct 100 a month, Nov and Dec 0: 300 + 700 = 1,000, equal.
+  const eq = C.analyze(load({...full, forecast: FC.replace(/1[12]\/2027,100/g, m => m.replace(',100', ',0'))}).d, {basis: 'forecast'});
+  near(eq.eac, 1000);
+  assert.ok(C.commentary(eq).some(p => p.includes('Projected cost at the end of the period is $1,000, equal to the estimated cost of $1,000.')));
+});
+
+test('L1: met, cleared by new funding, and met again', () => {
+  // Repro 07. Line 0.75 × 250,000 = 187,500 in Jan and Feb; 0.75 × 750,000 = 562,500 from Mar.
+  // Jan: 90,000 + Feb 100,000 + Mar 110,000 + 1/30 × Apr 100,000 = 303,333.33, met. Feb: 190,000 + 110,000 + 29/30 × 100,000 = 396,666.67, met.
+  // Mar: 300,000 + Apr 100,000 + 30/31 × May 100,000 = 496,774.19, not met. Apr: 400,000 + May 100,000 + 29/30 × Jun 200,000 = 693,333.33, met again.
+  const rd = load({...REPRO, funding: 'date,amount\n01/04/2027,250000\n03/15/2027,500000\n', forecast: 'month,cost\n04/2027,100000\n05/2027,100000\n06/2027,200000\n07/2027,200000\n'});
+  const r = C.analyze(rd.d, {basis: 'forecast'}), at = s => r.months.find(m => m.month === M(s));
+  near(at('Jan 2027').test, 303333.33); near(at('Feb 2027').test, 396666.67); near(r.now.test, 496774.19); near(at('Apr 2027').test, 693333.33);
+  assert.deepEqual(C.noticeState(r), {met: false, text: 'Notice test met again at Apr 2027; first met Jan 2027'});
+  const c = C.commentary(r).join(' ');
+  assert.match(c, /met again at the end of Apr 2027\. It was first met at the end of Jan 2027 and later fell below the line\./);
+});
+
+test('L2: a what-if dated after the period ends says it changes nothing', () => {
+  // Repro 08.
+  const rd = load({...REPRO, forecast: ''}), r = C.analyze(rd.d, {basis: 't3'}), w = C.whatIf(rd.d, r, C.readWhatIf('03/15/2028', '500000').extra);
+  assert.equal(w.after, true);
+  assert.equal(C.whatIfText(r, w), 'The planned action of $500,000 is dated 03/15/2028, after the end of the period of performance on 12/31/2027, so it changes nothing here.');
+});
+
+test('L4: refusals whose fix fits the mistake', () => {
+  // Repro 09: facts as one column per field.
+  const side = C.readFacts('contract,estimated_cost,fee,pop_end,funding\nX,1000000,0,12/31/2027,incremental\n').errors;
+  assert.equal(side.length, 1);
+  assert.deepEqual([side[0].row, side[0].msg], [1, 'The facts look turned on their side: the first row names fields across columns.']);
+  assert.match(side[0].fix, /one field per row as field,value/);
+  assert.deepEqual(C.readFacts('field,amount\nestimated_cost,1000\npop_end,12/31/2027\nfunding,full\n').errors, [], 'a field,amount header is a header');
+  assert.equal(C.readFacts(FACTS('incremental', 'notice_days,60 days\n')).errors[0].fix, 'Enter a whole number of days, such as notice_days,60.');
+  assert.equal(C.readTable('funding', 'PK\u0003\u0004\u0014\u0000[Content_Types].xml').errors[0].msg, 'This is an Excel workbook, not text.');
+  assert.equal(C.readFacts('PK\u0003\u0004\u0014\u0000').errors[0].fix, 'Copy the cells in Excel and paste them here, or save the sheet as CSV.');
+});
+
+test('L7: displayed parts add up to the displayed total', () => {
+  // Repro 11: cost to date 33.40 + 33.40 + 33.60 = 100.40; 30-day window after 03/31 is all of April, 200.40; total 300.80.
+  // In whole dollars that would read $100 + $200 = $301, so all three show cents.
+  const rd = C.readAll({facts: 'field,value\nestimated_cost,1000\npop_end,12/31/2027\nfunding,incremental\nnotice_days,30\n', funding: 'date,amount\n01/04/2027,1000\n',
+    actuals: 'month,cost\n01/2027,33.40\n02/2027,33.40\n03/2027,33.60\n', forecast: 'month,cost\n04/2027,200.40\n05/2027,100\n'});
+  const k = C.noticeCalc(C.analyze(rd.d, {basis: 'forecast'}));
+  assert.deepEqual([k.cost, k.window, k.test, k.cents], ['$100.40', '$200.40', '$300.80', true]);
+  // The hand-built case ties in whole dollars: 300 + 196.77 = 496.77 reads $300 + $197 = $497.
+  const h = C.noticeCalc(C.analyze(load().d, {basis: 'forecast'}));
+  assert.deepEqual([h.cost, h.window, h.test, h.cents], ['$300', '$197', '$497', false]);
+  // A percent sign or three digits after a point in a money cell is refused, not guessed.
+  const pctErr = firstError({actuals: 'month,cost\n01/2027,11%\n02/2027,100\n03/2027,110\n'});
+  assert.deepEqual([pctErr.row, pctErr.col, pctErr.msg], [2, 'cost', '“11%” is a percent, not a dollar amount.']);
+  const dot = firstError({funding: 'date,amount\n01/04/2027,600.000\n'});
+  assert.deepEqual([dot.col, dot.fix], ['amount', 'Write 600000 or 600.00.']);
+  assert.equal(firstError({facts: FACTS().replace('fee,0', 'fee,7%')}).msg, '“7%” is a percent, not a dollar amount.');
+  near(C.readMoney('600.00').v, 600); near(C.readMoney('1,600.5').v, 1600.5);
+});
+
+test('a leap-year February counts 29 days in the window', () => {
+  assert.equal(C.dim(M('Feb 2028')), 29); assert.equal(C.dim(M('Feb 2027')), 28);
+  // From 01/31/2028: Feb 29 days + Mar 31 days = 60 exactly, so 100 + 100. In 2027 the same window takes 1/30 of April too (203.33, tested above).
+  near(C.windowCost(M('Jan 2028'), 60, () => 100), 200);
+  // From 02/29/2028: Mar 31 + 29 of April's 30 days = 100 + 96.67.
+  near(C.windowCost(M('Feb 2028'), 60, () => 100), 196.666667);
+});
+
+test('a deobligation lowers funding, the line and the run-out', () => {
+  // 600 on 01/04, −100 on 02/10: funded 500 from Feb, line 0.75 × 500 = 375.
+  // Feb: 190 + 110 + 29/30 × 100 = 396.67, over 375 (it was under 450 before). Jan: 303.33 under 450.
+  // Cumulative spend 300 Mar, 400 Apr, 500 May: run-out May 2027, a month earlier.
+  const r = C.analyze(load({funding: 'date,amount\n01/04/2027,600\n02/10/2027,-100\n'}).d, {basis: 'forecast'}), at = s => r.months.find(m => m.month === M(s));
+  near(at('Feb 2027').funded, 500); near(at('Feb 2027').line, 375);
+  assert.equal(at('Jan 2027').met, false); assert.equal(at('Feb 2027').met, true);
+  assert.equal(label(r.crossing), 'Feb 2027'); assert.equal(label(r.runOut), 'May 2027');
+  assert.equal(C.noticeState(r).text, 'Notice test met since Feb 2027');
+});
+
+test('text from the data is shown as text in the markup, the notice and the SVG', () => {
+  const evil = '<img src=x onerror=alert(1)>&co';
+  const rd = load({facts: FACTS().replace('field,value\n', `field,value\ncontract,"${evil}"\n`), funding: 'date,line,amount\n01/04/2027,<b>9</b>,600\n',
+    actuals: 'month,line,cost\n01/2027,<b>9</b>,90\n02/2027,<b>9</b>,100\n03/2027,<b>9</b>,110\n'});
+  const r = C.analyze(rd.d, {basis: 'forecast'}), lines = C.linesHTML(C.byLine(rd.d, 't3'), r, rd.d).html;
+  assert.ok(lines.includes('&lt;b&gt;9&lt;/b&gt;') && !lines.includes('<b>9'));
+  for (const out of [C.exportSVG(r), C.draftHTML(C.draftNotice(r))]) assert.ok(out.includes('&lt;img src=x onerror=alert(1)&gt;&amp;co') && !out.includes('<img'), out.slice(0, 80));
+  assert.ok(C.draftNotice(r).includes(`(${evil})`), 'the plain-text draft keeps the name as typed');
+  assert.ok(!C.monthsHTML(r).includes('<img'));
 });

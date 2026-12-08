@@ -102,6 +102,8 @@ tr.tot td{font-weight:800}
 .st i{font-style:normal;font-weight:800}
 .g{color:var(--green)}.r{color:var(--red)}.n{color:var(--slate)}
 ::placeholder{color:var(--slate);opacity:1}
+[aria-invalid=true]{border-color:var(--red)!important;outline:1px solid var(--red)}
+#wiErr{color:var(--red);max-width:40ch}
 .msg{border:1px solid var(--rule);border-left:4px solid var(--amber);border-radius:10px;padding:10px 14px;font-size:14px;display:grid;gap:4px;margin-top:10px}
 .msg.bad{border-left-color:var(--red);background:var(--redwash)}
 .msg.ok{border-left-color:var(--green)}
@@ -144,7 +146,7 @@ textarea{display:block;width:100%;min-height:180px;font:13px/1.5 ui-monospace,SF
 <section class="band set-band" aria-label="Settings"><div class="wrap"><details id="setd" open><summary>Settings</summary><div class="set" id="set">
   <div class="f"><span class="lab" id="lBasis">Burn after the last actual month</span><div class="seg" role="radiogroup" aria-labelledby="lBasis">
     <label><input type="radio" name="basis" id="bF" value="forecast"><span>Forecast</span></label><label><input type="radio" name="basis" id="b3" value="t3"><span>Trailing 3-month average</span></label><label><input type="radio" name="basis" id="b6" value="t6"><span>Trailing 6-month average</span></label></div></div>
-  <div class="f"><label for="wd">What-if: planned funding action on</label><div class="pair"><input id="wd" inputmode="numeric" autocomplete="off" placeholder="MM/DD/YYYY"><span>for</span><input id="wa" inputmode="decimal" autocomplete="off" placeholder="1,500,000" aria-label="Planned funding amount in dollars"></div></div>
+  <div class="f"><label for="wd">What-if: planned funding action on</label><div class="pair"><input id="wd" inputmode="numeric" autocomplete="off" placeholder="MM/DD/YYYY"><span>for</span><input id="wa" inputmode="decimal" autocomplete="off" placeholder="1,500,000" aria-label="Planned funding amount in dollars"></div><p class="sub" id="wiErr" role="alert" hidden></p></div>
   <div class="f"><span class="lab" aria-hidden="true">&nbsp;</span><button class="btn" type="button" data-act="clearwhatif">Clear the what-if</button></div>
 </div></details></div></section>
 
@@ -152,7 +154,7 @@ textarea{display:block;width:100%;min-height:180px;font:13px/1.5 ui-monospace,SF
 
 <section class="band" id="data"><div class="wrap">
   <h2>Use your own numbers</h2>
-  <p class="sub" style="margin-bottom:16px;max-width:70ch">Copy the cells in Excel and paste them into a box, or drop a CSV file on it. The first row of each box is the header. Dates are MM/DD/YYYY, months are MM/YYYY or Jan 2027, and numbers use a point for decimals and a comma for thousands. Nothing leaves this tab.</p>
+  <p class="sub" style="margin-bottom:16px;max-width:70ch">Copy the cells in Excel and paste them into a box, or drop a CSV file on it. The first row of each box is the header. Dates are MM/DD/YYYY, months are MM/YYYY or Jan 2027, and numbers use a point for decimals and a comma for thousands. In typed comma-separated text a number with thousands commas must be in quotes, such as "600,000", or written as 600000; cells pasted from Excel need nothing. Nothing leaves this tab.</p>
   <div class="boxes">
     <div class="box" data-k="facts"><label for="t-facts">Contract facts</label><p class="sub">Two columns, field and value: contract, estimated_cost, fee, total_value, pop_end, funding (incremental or full), and optionally funded_through, notice_days (60) and notice_percent (75).</p><textarea id="t-facts" spellcheck="false" autocomplete="off" placeholder="field,value&#10;estimated_cost,10400000&#10;pop_end,09/30/2027&#10;funding,incremental"></textarea><button class="btn" type="button" data-act="file" data-k="facts">Choose a CSV file</button></div>
     <div class="box" data-k="funding"><label for="t-funding">Funding actions</label><p class="sub">date and amount, with optional line, and fee for the part of an action set aside for fee. A negative amount is a deobligation.</p><textarea id="t-funding" spellcheck="false" autocomplete="off" placeholder="date,line,amount,fee&#10;10/01/2025,0001,2800000,196000"></textarea><button class="btn" type="button" data-act="file" data-k="funding">Choose a CSV file</button></div>
@@ -173,8 +175,8 @@ textarea{display:block;width:100%;min-height:180px;font:13px/1.5 ui-monospace,SF
   <h2 class="vh">Method</h2>
   <div><h3>What this is</h3><p>Arithmetic on the numbers you paste. It is not contract or legal advice, and it does not decide whether a notice is due. The clauses in your contract govern, including any change to the 60 days or the 75 percent, and the Schedule says what has been allotted and for what period.</p></div>
   <div><h3>Limitation of Funds, FAR 52.232-22 (Apr 1984)</h3><p>For an incrementally funded contract. Paragraph (c): <q>The Contractor shall notify the Contracting Officer in writing whenever it has reason to believe that the costs it expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of (1) the total amount so far allotted to the contract by the Government or, (2) if this is a cost-sharing contract, the amount then allotted to the contract by the Government plus the Contractor’s corresponding share.</q></p><p>The test counts cost only, not fee. The line is the percent times the amount allotted as of each month end, read here as the funding actions less any fee portion, since paragraph (b) contemplates allotments up to the estimated cost <q>exclusive of any fee</q>. Paragraph (d) asks for notice of further funds needed sixty days before the end of the period the allotment covers; give funded_through to see that date.</p></div>
-  <div><h3>Limitation of Cost, FAR 52.232-20 (Apr 1984)</h3><p>For a fully funded contract. Paragraph (b)(1): notice whenever <q>the costs the Contractor expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of the estimated cost specified in the Schedule</q>. Paragraph (a) states the estimated cost exclusive of any fee, so the test counts cost only. Paragraph (b)(2) also asks for notice when total cost will be greater or substantially less than estimated; the page shows the projected cost at the end of the period beside the estimated cost, and leaves “substantially” to you.</p><p>FAR 32.706-2 prescribes 52.232-20 for a fully funded and 52.232-22 for an incrementally funded cost-reimbursement contract, and allows the 60 days to vary from 30 to 90 and the 75 percent from 75 to 85.</p></div>
-  <div><h3>How the numbers are built</h3><p>Spent = cost + fee to date. Funded = the sum of funding actions dated on or before a month’s end. Remaining = funded − spent. Percent expended = spent ÷ funded.</p><p>After the last actual month, each month’s cost and fee come from the forecast, or from the average of the last 3 or 6 actual months, until the end of the period of performance. The run-out month is the first month, from the last actual month on, whose cumulative spend reaches the funded amount.</p><p>The next 60 days start the day after a month’s end. A month only partly inside the window counts its days: 29 days of a 31-day month count 29/31 of its cost. The test is met when cost to date plus that amount is more than the line.</p></div>
+  <div><h3>Limitation of Cost, FAR 52.232-20 (Apr 1984)</h3><p>For a fully funded contract. Paragraph (b)(1): notice whenever <q>the costs the Contractor expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of the estimated cost specified in the Schedule</q>. Paragraph (a) states the estimated cost exclusive of any fee, so the test counts cost only. Paragraph (b)(2) also asks for notice when total cost will be greater or substantially less than estimated; the page shows the projected cost at the end of the period beside the estimated cost, and leaves “substantially” to you.</p><p>FAR 32.706-2 prescribes 52.232-20 for a fully funded and 52.232-22 for an incrementally funded cost-reimbursement contract. The prescription at the head of each clause adds: <q>The 60-day period may be varied from 30 to 90 days and the 75 percent from 75 to 85 percent.</q> It also lets “Task Order” or another designation stand in for “Schedule”.</p></div>
+  <div><h3>How the numbers are built</h3><p>Spent = cost + fee to date. Funded = the sum of funding actions dated on or before a month’s end. Remaining = funded − spent. Percent expended = spent ÷ funded.</p><p>After the last actual month, each month’s cost and fee come from the forecast, or from the average of the last 3 or 6 actual months, until the end of the period of performance. The run-out month is the first month, from the last actual month on, whose cumulative spend reaches the funded amount.</p><p>Figures show whole dollars. Where parts rounded on their own would not add up to the shown total, they show cents.</p><p>The next 60 days start the day after a month’s end. A month only partly inside the window counts its days: 29 days of a 31-day month count 29/31 of its cost. The test is met when cost to date plus that amount is more than the line.</p></div>
   <div><h3>Your data stays here</h3><p>Runs entirely in this browser tab. Nothing is uploaded. The page has no code that sends data anywhere, and its Content-Security-Policy line blocks network requests. Data is held in memory only and is gone when you close the tab. Sample data is invented.</p></div>
 </div></footer>
 <div class="vh" id="live" aria-live="polite"></div>
@@ -185,6 +187,8 @@ const HeadroomCore = (() => {
 const MINUS = '−';
 const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
 const norm = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '');
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const joinAnd = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
 
 // ---------- reading pasted text (number and table readers as in Bridge) ----------
 // null = blank, NaN = present but not a number (the reader turns that into a row error).
@@ -206,6 +210,18 @@ function parseNumber(v) {
   if (!isFinite(n)) return NaN;
   return neg ? -n : n;
 }
+// A dollar cell: {v} or {msg, fix}. A percent sign, or exactly three digits after the point, is refused rather than guessed.
+function readMoney(raw) {
+  const v = parseNumber(raw);
+  if (Number.isNaN(v)) return {msg: `“${raw}” is not a number.`, fix: 'Enter a number in US format, such as 1250000.50, or "1,250,000.50" in quotes.'};
+  if (v != null && String(raw).includes('%')) return {msg: `“${raw}” is a percent, not a dollar amount.`, fix: 'Enter the amount in dollars, without a percent sign.'};
+  const k = String(raw).replace(/[^\d.]/g, '');
+  if (v != null && /^\d*\.\d{3}$/.test(k)) return {msg: `“${raw}” has three digits after the point, so the point may be a thousands separator.`, fix: `Write ${k.replace('.', '')} or ${(+k).toFixed(2)}.`};
+  return {v};
+}
+const QUOTES = 'A number with thousands commas must be in quotes in comma-separated text, such as "600,000", or write 600000. Pasting cells from Excel avoids this.';
+const WORKBOOK = {msg: 'This is an Excel workbook, not text.', fix: 'Copy the cells in Excel and paste them here, or save the sheet as CSV.'};
+const isWorkbook = t => /^PK\u0003\u0004/.test(String(t || '')) || String(t || '').includes('[Content_Types].xml');
 
 // CSV, or tab-separated text straight from Excel. Rows keep the line number the user sees.
 function parseTable(text) {
@@ -245,6 +261,7 @@ const monthLabel = i => `${MON[i % 12]} ${yearOf(i)}`;
 const dayOf = (y, m, d) => Date.UTC(y, m - 1, d) / 864e5;
 const monthEnd = i => dayOf(yearOf(i), i % 12 + 1, dim(i));
 const dateLabel = n => { const t = new Date(n * 864e5), p = x => String(x).padStart(2, '0'); return `${p(t.getUTCMonth() + 1)}/${p(t.getUTCDate())}/${t.getUTCFullYear()}`; };
+const monthList = a => `${joinAnd(a.slice(0, 6).map(monthLabel))}${a.length > 6 ? ` and ${a.length - 6} more` : ''}`;
 
 // {day, month}, null for blank, or {err: the fix}
 function parseDate(v) {
@@ -297,13 +314,17 @@ const FACTS = {
   notice_days: ['noticedays', 'days'],
   notice_percent: ['noticepercent', 'percent', 'threshold'],
 };
+const factKey = c => Object.keys(FACTS).find(k => FACTS[k].includes(norm(c)));
+const MONEY_FACTS = ['estimated_cost', 'fee', 'total_value'];
+const RANGE = 'the clause prescriptions at FAR 52.232-20 and 52.232-22 allow';
 
 function readTable(kind, text) {
   const sc = SCHEMA[kind], T = sc.title, out = {kind, rows: [], errors: [], warnings: [], ignored: [], has: {}};
   const fail = (msg, fix) => { out.errors.push({table: T, msg, fix}); return out; };
+  if (isWorkbook(text)) return fail(WORKBOOK.msg, WORKBOOK.fix);
   const t = parseTable(text);
   if (!t.rows.length) return kind === 'forecast' ? out : fail('There is no data.', 'Paste rows under a header line, or load the sample.');
-  const head = t.rows[0].cells, idx = {};
+  const head = t.rows[0].cells, idx = {}, lastCol = head.reduce((a, h, i) => h ? i : a, -1);
   head.forEach((h, i) => { const n = norm(h), k = Object.keys(sc.cols).find(c => sc.cols[c].includes(n)); if (k && !(k in idx)) idx[k] = i; else if (n) out.ignored.push(h); });
   const miss = [sc.key, sc.amt].filter(k => !(k in idx));
   if (miss.length) return fail(`Missing column${miss.length > 1 ? 's' : ''}: ${miss.join(', ')}.`,
@@ -311,6 +332,8 @@ function readTable(kind, text) {
       : `The header row reads: ${head.filter(Boolean).join(', ') || 'nothing'}. This table reads ${sc.reads}. Rename or add columns to match.`);
   out.has = {fee: 'fee' in idx, line: 'line' in idx};
   for (const r of t.rows.slice(1)) {
+    // An unquoted "600,000" splits into two cells; read as 600 it would be wrong with no sign, so the whole row is refused.
+    if (r.cells.slice(lastCol + 1).some(c => c !== '')) { out.errors.push({table: T, row: r.line, msg: 'This row has more cells than the header has columns.', fix: QUOTES}); continue; }
     const cell = k => k in idx ? (r.cells[idx[k]] || '') : '';
     const n0 = out.errors.length, err = (k, msg, fix) => out.errors.push({table: T, row: r.line, col: head[idx[k]], msg, fix});
     const key = cell(sc.key);
@@ -319,10 +342,10 @@ function readTable(kind, text) {
     if (when == null) err(sc.key, `The ${sc.key} is blank.`, sc.key === 'date' ? 'Enter the date as MM/DD/YYYY.' : 'Enter the month as MM/YYYY or Mon YYYY.');
     else if (when.err) err(sc.key, `“${key}” is not a ${sc.key} this page reads.`, when.err);
     const num = (k, need) => {
-      const raw = cell(k), v = parseNumber(raw);
-      if (Number.isNaN(v)) { err(k, `“${raw}” is not a number.`, 'Enter a number in US format, such as 1,250,000.50.'); return 0; }
-      if (v == null && need) { err(k, `The ${k} is blank.`, 'Enter the amount, or 0.'); return 0; }
-      return v || 0;
+      const m = readMoney(cell(k));
+      if (m.msg) { err(k, m.msg, m.fix); return 0; }
+      if (m.v == null && need) { err(k, `The ${k} is blank.`, 'Enter the amount, or 0.'); return 0; }
+      return m.v || 0;
     };
     const amount = num(sc.amt, true), fee = num('fee');
     if (kind === 'funding' && fee && (Math.sign(fee) !== Math.sign(amount) || Math.abs(fee) > Math.abs(amount))) err('fee', `The fee portion ${cell('fee')} does not fit inside the amount ${cell('amount')}.`, 'Enter the part of this action set aside for fee, with the same sign as the amount.');
@@ -336,35 +359,41 @@ function readTable(kind, text) {
 function readFacts(text) {
   const T = 'Contract facts', out = {facts: null, errors: [], warnings: []}, f = {}, at = {};
   const err = (row, col, msg, fix) => out.errors.push({table: T, row, col, msg, fix});
+  if (isWorkbook(text)) { err(null, null, WORKBOOK.msg, WORKBOOK.fix); return out; }
   let rows = parseTable(text).rows;
-  if (rows.length && norm(rows[0].cells[1]) === 'value') rows = rows.slice(1); // a field,value header
+  // Fields named across the first row are a facts table turned on its side.
+  if (rows.length && rows[0].cells.filter(factKey).length >= 2) { err(rows[0].line, null, 'The facts look turned on their side: the first row names fields across columns.', 'Put one field per row as field,value, for example estimated_cost,10400000 on one row and pop_end,09/30/2027 on the next.'); return out; }
+  if (rows.length && (['field', 'fact', 'key', 'item', 'parameter'].includes(norm(rows[0].cells[0])) || norm(rows[0].cells[1]) === 'value')) rows = rows.slice(1); // a header row
   if (!rows.length) { err(null, null, 'There are no contract facts.', 'Paste field,value rows, or load the sample.'); return out; }
   for (const r of rows) {
-    const [k0, v = ''] = r.cells, key = Object.keys(FACTS).find(k => FACTS[k].includes(norm(k0)));
-    if (!key) { err(r.line, 'field', `“${k0}” is not a field this page reads.`, `Use one of: ${Object.keys(FACTS).join(', ')}.`); continue; }
+    const [k0, v = ''] = r.cells, key = factKey(k0);
+    if (r.cells.slice(2).some(c => c !== '')) { err(r.line, null, 'This row has more than two cells, field and value.', QUOTES); continue; }
+    if (!key) { err(r.line, 'field', `“${k0}” is not a field this page reads.`, `Put one field per row as field,value, using: ${Object.keys(FACTS).join(', ')}.`); continue; }
     if (key in at) { err(r.line, 'field', `${key} is given twice, on rows ${at[key]} and ${r.line}.`, 'Keep one.'); continue; }
     at[key] = r.line;
-    const bad = fix => err(r.line, 'value', `“${v}” is not a valid ${key}.`, fix);
+    const bad = (fix, msg = `“${v}” is not a valid ${key}.`) => err(r.line, 'value', msg, fix);
     if (key === 'contract') f.contract = v;
     else if (key === 'pop_end' || key === 'funded_through') { const d = parseDate(v); if (!d || d.err) bad(d ? d.err : 'Enter a date as MM/DD/YYYY.'); else f[key] = d; }
     else if (key === 'funding') {
       const n = norm(v), t = /^(incremental|incrementally|incrementallyfunded|incremented|lof|limitationoffunds)$/.test(n) ? 'incremental' : /^(full|fully|fullyfunded|loc|limitationofcost)$/.test(n) ? 'full' : null;
       if (t) f.funding = t; else bad('Use incremental or full.');
-    } else { const x = parseNumber(v); if (x == null || Number.isNaN(x)) bad('Enter a number in US format, such as 10,400,000.'); else f[key] = x; }
+    } else if (MONEY_FACTS.includes(key)) { const m = readMoney(v); if (m.msg) bad(m.fix, m.msg); else if (m.v == null) bad(`Enter a dollar amount, such as ${key},10400000.`); else f[key] = m.v; }
+    else { const x = parseNumber(v); if (x == null || Number.isNaN(x)) bad(key === 'notice_days' ? 'Enter a whole number of days, such as notice_days,60.' : 'Enter a percent, such as notice_percent,75.'); else f[key] = x; }
   }
   for (const k of ['estimated_cost', 'pop_end', 'funding']) if (!(k in f) && !(k in at)) err(null, null, `Missing field: ${k}.`, `Add a row ${k},${{estimated_cost: '10400000', pop_end: '09/30/2027', funding: 'incremental'}[k]}.`);
   if (f.estimated_cost != null && f.estimated_cost <= 0) err(at.estimated_cost, 'value', 'The estimated cost must be more than zero.', 'Enter the estimated cost from the Schedule, exclusive of fee.');
   if (f.fee == null) f.fee = 0; else if (f.fee < 0) err(at.fee, 'value', 'The fee cannot be negative.', 'Enter the fee from the Schedule, or 0.');
   if (f.notice_days == null) f.notice_days = 60;
-  else if (!(Number.isInteger(f.notice_days) && f.notice_days >= 30 && f.notice_days <= 90)) err(at.notice_days, 'value', `${f.notice_days} days is outside the 30 to 90 days FAR 32.706-2 allows.`, 'Enter the number of days in your clause, from 30 to 90.');
+  else if (!(Number.isInteger(f.notice_days) && f.notice_days >= 30 && f.notice_days <= 90)) err(at.notice_days, 'value', `${f.notice_days} days is outside the 30 to 90 days ${RANGE}.`, 'Enter the number of days in your clause, from 30 to 90.');
   if (f.notice_percent == null) f.notice_percent = 75;
   else { if (f.notice_percent <= 1) f.notice_percent *= 100; // "80%" is read as 0.8
-    if (!(f.notice_percent >= 75 && f.notice_percent <= 85)) err(at.notice_percent, 'value', `${+f.notice_percent.toFixed(2)} percent is outside the 75 to 85 percent FAR 32.706-2 allows.`, 'Enter the percent in your clause, from 75 to 85.'); }
+    if (!(f.notice_percent >= 75 && f.notice_percent <= 85)) err(at.notice_percent, 'value', `${+f.notice_percent.toFixed(2)} percent is outside the 75 to 85 percent ${RANGE}.`, 'Enter the percent in your clause, from 75 to 85.'); }
   if (out.errors.length) return out;
   const tv = f.estimated_cost + f.fee;
   if (f.total_value == null) f.total_value = tv;
   else if (Math.abs(f.total_value - tv) >= 0.5) out.warnings.push({table: T, row: at.total_value, msg: `total_value ${money(f.total_value)} is not estimated_cost plus fee (${money(tv)}). The chart uses total_value; the notice test uses estimated_cost.`});
   if (!('fee' in at)) out.warnings.push({table: T, msg: 'No fee was given, so it is read as 0.'});
+  if (f.funding === 'full' && f.funded_through) out.warnings.push({table: T, row: at.funded_through, msg: 'funded_through is not used under Limitation of Cost. The notice sixty days before the end of an allotted period is paragraph (d) of Limitation of Funds, for incrementally funded contracts.'});
   f.contract = f.contract || '';
   out.facts = f;
   return out;
@@ -374,19 +403,25 @@ function readFacts(text) {
 function readAll(texts) {
   const F = readFacts(texts.facts), tabs = {funding: readTable('funding', texts.funding), actuals: readTable('actuals', texts.actuals), forecast: readTable('forecast', texts.forecast)};
   const all = [F, ...Object.values(tabs)], out = {errors: all.flatMap(x => x.errors), warnings: all.flatMap(x => x.warnings),
-    ignored: Object.values(tabs).flatMap(x => x.ignored.map(h => `${x.kind === 'funding' ? 'Funding actions' : SCHEMA[x.kind].title}: ${h}`)), d: null};
+    ignored: Object.values(tabs).flatMap(x => x.ignored.map(h => `${SCHEMA[x.kind].title}: ${h}`)), d: null};
   if (out.errors.length) return out;
-  const f = F.facts, w = (table, msg) => out.warnings.push({table, msg});
+  const f = F.facts, w = (table, msg) => out.warnings.push({table, msg}), counts = n => n > 1 ? 'count' : 'counts';
   const funding = tabs.funding.rows, actuals = tabs.actuals.rows, last = Math.max(...actuals.map(r => r.month)), first = Math.min(...actuals.map(r => r.month));
   let forecast = tabs.forecast.rows;
   const early = forecast.filter(r => r.month <= last), late = forecast.filter(r => r.month > f.pop_end.month);
   if (early.length) w('Forecast', `${early.length} forecast row${early.length > 1 ? 's' : ''} fall on or before ${monthLabel(last)}, the last actual month, so actuals were used there.`);
   if (late.length) w('Forecast', `${late.length} forecast row${late.length > 1 ? 's' : ''} fall after the end of the period of performance (${dateLabel(f.pop_end.day)}) and were left out.`);
   forecast = forecast.filter(r => r.month > last && r.month <= f.pop_end.month);
-  if (forecast.length) { const fe = Math.max(...forecast.map(r => r.month)); if (fe < f.pop_end.month) w('Forecast', `The forecast ends at ${monthLabel(fe)}. Later months up to the end of the period count as zero.`); }
+  if (forecast.length) {
+    const have = new Set(forecast.map(r => r.month)), fs = Math.min(...have), fe = Math.max(...have), range = (a, b) => Array.from({length: Math.max(0, b - a + 1)}, (_, k) => a + k);
+    const before = range(last + 1, fs - 1), gaps = range(fs + 1, fe - 1).filter(i => !have.has(i));
+    if (before.length) w('Forecast', `The forecast starts at ${monthLabel(fs)}, after ${monthLabel(last + 1)}, the month after the last actual. ${monthList(before)} ${counts(before.length)} as zero.`);
+    if (gaps.length) w('Forecast', `The forecast has no row for ${monthList(gaps)}, so ${gaps.length > 1 ? 'those months count' : 'that month counts'} as zero.`);
+    if (fe < f.pop_end.month) w('Forecast', `The forecast ends at ${monthLabel(fe)}. Later months up to the end of the period count as zero.`);
+  }
   const months = new Set(actuals.map(r => r.month)), gaps = [];
-  for (let i = first; i <= last; i++) if (!months.has(i)) gaps.push(monthLabel(i));
-  if (gaps.length) w('Actual cost', `No actual cost for ${gaps.slice(0, 6).join(', ')}${gaps.length > 6 ? ` and ${gaps.length - 6} more` : ''}, so ${gaps.length > 1 ? 'those months count' : 'that month counts'} as zero.`);
+  for (let i = first; i <= last; i++) if (!months.has(i)) gaps.push(i);
+  if (gaps.length) w('Actual cost', `No actual cost for ${monthList(gaps)}, so ${gaps.length > 1 ? 'those months count' : 'that month counts'} as zero.`);
   if (last > f.pop_end.month) w('Actual cost', `Actual cost runs to ${monthLabel(last)}, after the end of the period of performance.`);
   const f0 = Math.min(...funding.map(r => r.month));
   if (first < f0) w('Funding actions', `Cost starts in ${monthLabel(first)}, before the first funding action in ${monthLabel(f0)}.`);
@@ -394,9 +429,15 @@ function readAll(texts) {
   const funded = sum(funding, r => r.amount);
   if (funded - f.total_value > 0.5) w('Funding actions', `Funding actions total ${money(funded)}, more than the total value of ${money(f.total_value)}.`);
   if (f.funding === 'full' && f.total_value - funded > 0.5) w('Funding actions', `The facts say fully funded, but funding actions total ${money(funded)} of the ${money(f.total_value)} total value.`);
+  // Line ids are matched exactly: 1 and 0001 are different lines, and the page does not guess.
+  if (tabs.actuals.has.line) {
+    const nm = r => r.ln || 'Unassigned', F1 = new Set(funding.map(nm)), A1 = new Set(actuals.map(nm));
+    const noFund = [...A1].filter(x => !F1.has(x)).sort(), noCost = [...F1].filter(x => !A1.has(x)).sort(), one = a => a.length === 1;
+    if (noFund.length) w('Actual cost', `Line${one(noFund) ? '' : 's'} ${joinAnd(noFund)} ha${one(noFund) ? 's' : 've'} cost and no funding${tabs.funding.has.line ? '' : ', because funding actions have no line column'}. Line ids must match exactly: 1 and 0001 are different lines.`);
+    if (noCost.length) w('Funding actions', `Line${one(noCost) ? '' : 's'} ${joinAnd(noCost)} ha${one(noCost) ? 's' : 've'} funding and no cost.`);
+  }
   if (!forecast.length && last - first < 2) { out.errors.push({table: 'Forecast', msg: 'There is nothing to project from.', fix: 'Add a forecast, or at least three months of actual cost.'}); return out; }
-  const lines = tabs.funding.has.line || tabs.actuals.has.line;
-  out.d = {facts: f, funding, actuals, forecast, has: {feeActual: tabs.actuals.has.fee, lines, actualLines: tabs.actuals.has.line, forecastLines: tabs.forecast.has.line, fundingLines: tabs.funding.has.line}};
+  out.d = {facts: f, funding, actuals, forecast, has: {feeActual: tabs.actuals.has.fee, lines: tabs.funding.has.line || tabs.actuals.has.line, actualLines: tabs.actuals.has.line, forecastLines: tabs.forecast.has.line, fundingLines: tabs.funding.has.line}};
   return out;
 }
 
@@ -404,12 +445,25 @@ function readAll(texts) {
 function readWhatIf(date, amount) {
   const out = {extra: null, errors: []}, ds = String(date || '').trim(), as = String(amount || '').trim();
   if (!ds && !as) return out;
-  const d = parseDate(ds), a = parseNumber(as);
-  if (!d || d.err) out.errors.push({table: 'What-if', col: 'date', msg: ds ? `“${ds}” is not a date this page reads.` : 'The what-if has an amount but no date.', fix: d && d.err ? d.err : 'Enter the date as MM/DD/YYYY.'});
-  if (a == null || Number.isNaN(a) || a === 0) out.errors.push({table: 'What-if', col: 'amount', msg: as ? `“${as}” is not an amount this page reads.` : 'The what-if has a date but no amount.', fix: 'Enter a dollar amount other than zero in US format, such as 1,500,000.'});
-  if (!out.errors.length) out.extra = {day: d.day, month: d.month, amount: a, fee: 0, ln: ''}; // read as allotted for cost, like a funding row without a fee
+  const d = parseDate(ds), a = readMoney(as);
+  if (!d || d.err) out.errors.push({table: 'What-if', field: 'date', msg: ds ? `“${ds}” is not a date this page reads.` : 'The what-if has an amount but no date.', fix: d && d.err ? d.err : 'Enter the date as MM/DD/YYYY.'});
+  if (a.msg || a.v == null || a.v === 0) out.errors.push({table: 'What-if', field: 'amount', msg: a.msg || (as ? `“${as}” is not an amount this page reads.` : 'The what-if has a date but no amount.'), fix: a.fix || 'Enter a dollar amount other than zero, such as 1500000.'});
+  if (!out.errors.length) out.extra = {day: d.day, month: d.month, amount: a.v, fee: 0, ln: ''}; // read as allotted for cost, like a funding row without a fee
   return out;
 }
+
+// ---------- which boxes still hold the sample ----------
+const SAMPLE_WHATIF = {wd: '01/15/2027', wa: '1,500,000'};
+const PART = {facts: 'Contract facts', funding: 'Funding actions', actuals: 'Monthly actual cost', forecast: 'Monthly forecast', whatif: 'the what-if'};
+// mode: sample (nothing of the user's), own (nothing of the sample's) or mixed. parts: what still holds the sample.
+function sampleState(texts, wd, wa) {
+  const same = k => String(texts[k] || '').trim() === SAMPLES[k].trim(), wiSet = !!(String(wd || '').trim() || String(wa || '').trim());
+  const wiSample = String(wd || '').trim() === SAMPLE_WHATIF.wd && String(wa || '').trim() === SAMPLE_WHATIF.wa;
+  const parts = [...Object.keys(SAMPLES).filter(same), ...(wiSample ? ['whatif'] : [])];
+  const own = Object.keys(SAMPLES).some(k => String(texts[k] || '').trim() && !same(k)) || (wiSet && !wiSample);
+  return {mode: !own ? 'sample' : parts.length ? 'mixed' : 'own', parts, names: parts.map(p => PART[p])};
+}
+const sampleNote = st => st.mode === 'sample' ? 'Sample data, invented. Not real figures.' : st.mode === 'mixed' ? `Includes invented sample data: ${joinAnd(st.names)}. Not real figures.` : '';
 
 // ---------- the arithmetic ----------
 const ZERO = {cost: 0, fee: 0};
@@ -424,7 +478,7 @@ function windowCost(i, N, costAt) {
   return w;
 }
 
-// d = readAll(...).d; o.basis picks the projection; o.extra adds planned funding actions; o.last/o.first pin the calendar for a line.
+// d = readAll(...).d; o.basis picks the projection; o.extra adds planned funding actions; o.last/o.first/o.firstAct pin the calendar for a line.
 function analyze(d, o = {}) {
   const f = d.facts, act = monthly(d.actuals), fc = monthly(d.forecast), funding = [...d.funding, ...(o.extra || [])];
   const last = o.last != null ? o.last : Math.max(...act.keys()), firstAct = o.firstAct != null ? o.firstAct : Math.min(...act.keys());
@@ -434,8 +488,8 @@ function analyze(d, o = {}) {
   const avail = b => b === 'forecast' ? d.forecast.length > 0 : !!rates[b];
   const lof = f.funding === 'incremental', P = f.notice_percent / 100, N = f.notice_days;
   const upTo = i => funding.filter(a => a.month <= i);
-  const run = b => {
-    const at = i => i <= last ? (act.get(i) || ZERO) : i > popEnd ? ZERO : b === 'forecast' ? (fc.get(i) || ZERO) : rates[b];
+  const run = b => { // b = null: nothing projected, so actuals are still reported when no burn is available
+    const at = i => i <= last ? (act.get(i) || ZERO) : i > popEnd || !b ? ZERO : b === 'forecast' ? (fc.get(i) || ZERO) : rates[b];
     const months = []; let cc = 0, cf = 0;
     for (let i = first; i <= end; i++) {
       const x = at(i), had = upTo(i), funded = sum(had, a => a.amount), allot = sum(had, a => a.amount - a.fee);
@@ -449,18 +503,28 @@ function analyze(d, o = {}) {
     let k = months.findIndex(m => m.month === last), crossing = null;
     if (months[k].met) { while (k > 0 && months[k - 1].met) k--; crossing = months[k].month; }
     else { const nx = months.find(m => m.month > last && m.met); crossing = nx ? nx.month : null; }
-    return {months, runOut: out ? out.month : null, crossing, eac: cc, end: months[months.length - 1]};
+    const fm = months.find(m => m.met);
+    return {months, runOut: out ? out.month : null, crossing, firstMet: fm ? fm.month : null, eac: cc, end: months[months.length - 1]};
   };
   const bases = {};
   for (const b of BASES) bases[b] = avail(b) ? run(b) : null;
-  const basis = avail(o.basis) ? o.basis : BASES.find(avail) || null, S = basis ? bases[basis] : null;
+  const basis = avail(o.basis) ? o.basis : BASES.find(avail) || null, S = basis ? bases[basis] : run(null);
   const burn = b => !bases[b] ? null : b === 'forecast' ? (() => { const p = bases[b].months.filter(m => !m.actual && m.month <= popEnd); return p.length ? sum(p, m => m.cost + m.fee) / p.length : 0; })() : rates[b].cost + rates[b].fee;
+  const fcEnd = d.forecast.length ? Math.max(...d.forecast.map(r => r.month)) : null;
   return {facts: f, lof, P, N, last, first, end, popEnd, basis, bases, rates, burn: Object.fromEntries(BASES.map(b => [b, burn(b)])),
-    months: S ? S.months : [], now: S ? S.months.find(m => m.month === last) : null, runOut: S ? S.runOut : null, crossing: S ? S.crossing : null, eac: S ? S.eac : null,
-    winStart: monthEnd(last) + 1, winEnd: monthEnd(last) + N, noticeD: f.funded_through ? f.funded_through.day - 60 : null};
+    months: S.months, now: S.months.find(m => m.month === last), runOut: basis ? S.runOut : null, crossing: S.crossing, firstMet: S.firstMet, eac: S.eac, fcEnd,
+    // A projection that stops before the period ends cannot give a total to set against the estimated cost.
+    complete: basis !== 'forecast' || last >= popEnd || (fcEnd != null && fcEnd >= popEnd),
+    winStart: monthEnd(last) + 1, winEnd: monthEnd(last) + N, noticeD: lof && f.funded_through ? f.funded_through.day - 60 : null};
 }
 
-// One row per line, each line run on its own with the contract's calendar. Forecast run-out needs a forecast with a line column.
+// The what-if, run again with the planned action. An action dated after the period ends changes nothing and is said to.
+function whatIf(d, r, extra) {
+  if (extra.day > r.facts.pop_end.day) return {...extra, after: true, r};
+  return {...extra, after: false, r: analyze(d, {basis: r.basis, extra: [extra]})};
+}
+
+// One row per line, each line run on its own with the contract's calendar.
 function byLine(d, basis) {
   if (!d.has.lines) return null;
   const name = r => r.ln || 'Unassigned', A = analyze(d, {basis}), set = new Set([...d.funding.map(name), ...(d.has.actualLines ? d.actuals.map(name) : [])]);
@@ -470,62 +534,133 @@ function byLine(d, basis) {
     const funded = sum(sub.funding, r => r.amount);
     if (!d.has.actualLines) return {ln, funded, spent: null};
     const r = analyze(sub, {basis, last: A.last, first: A.first, firstAct: Math.min(...d.actuals.map(x => x.month))});
-    return {ln, funded, spent: r.now.spend, remaining: r.now.remaining, pct: funded ? r.now.spend / funded : null, basis: r.basis, runOut: r.basis === A.basis ? r.runOut : undefined, at: r.now.funded};
+    const noFunding = !sub.funding.length, same = r.basis === A.basis;
+    const runOut = noFunding ? 'No funding on this line'
+      : !same ? (A.basis === 'forecast' ? (d.has.forecastLines ? 'No forecast for this line' : 'No forecast by line') : 'Not enough actuals')
+      : r.runOut == null ? `Past ${monthLabel(A.end)}` : r.runOut === A.last ? `By ${monthLabel(A.last)}` : monthLabel(r.runOut);
+    return {ln, funded, spent: r.now.spend, remaining: r.now.remaining, pct: funded > 0 ? r.now.spend / funded : null, noFunding, runOutMonth: same && !noFunding ? r.runOut : null, runOut};
   });
 }
 
 // ---------- words ----------
 const money = v => v == null ? '–' : `${Math.round(v) < 0 ? MINUS : ''}$${Math.abs(Math.round(v)).toLocaleString('en-US')}`;
+const cents = v => v == null ? '–' : `${v < -0.004 ? MINUS : ''}$${Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+// Parts and their total in one format: whole dollars when the rounded parts add to the rounded total, cents otherwise.
+const tied = (parts, total) => sum(parts, Math.round) === Math.round(total) ? money : cents;
 const pct = v => v == null ? 'n/a' : `${(v * 100).toFixed(1)}%`;
 const compact = v => { const a = Math.abs(v), s = v < 0 ? MINUS : ''; return a >= 1e6 ? `${s}$${+(a / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M` : a >= 1e3 ? `${s}$${+(a / 1e3).toFixed(0)}K` : `${s}$${Math.round(a)}`; };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const clause = r => r.lof ? 'FAR 52.232-22, Limitation of Funds' : 'FAR 52.232-20, Limitation of Cost';
-const against = r => r.lof ? `the ${money(r.now.base)} allotted for cost` : `the estimated cost of ${money(r.now.base)}`;
 
-// "Aug 2027", or what happens when there is no run-out month.
+// The notice arithmetic as shown: cost to date + next N days = test amount; base × percent = line.
+function noticeCalc(r) {
+  const n = r.now, m = tied([n.cumCost, n.window], n.test);
+  return {cost: m(n.cumCost), window: m(n.window), test: m(n.test), base: money(n.base), line: tied([n.line], n.line)(n.line), cents: m === cents,
+    against: r.lof ? `the ${money(n.base)} allotted for cost` : `the estimated cost of ${money(n.base)}`};
+}
+
 function runOutText(r, b = r.basis) {
   const B = r.bases[b];
   if (!B) return null;
   if (B.runOut == null) return `Funds last past ${monthLabel(r.end)}`;
   return B.runOut === r.last ? `Funds ran out by ${monthLabel(r.last)}` : `Funds run out in ${monthLabel(B.runOut)}`;
 }
-function headline(r) { return runOutText(r); }
+function headline(r) { return runOutText(r) || `Funds remaining ${money(r.now.remaining)}`; }
 
 function noticeState(r) {
-  const n = r.now, cross = r.crossing;
-  if (n.met) return {met: true, text: cross != null && cross < r.last ? `Notice test met since ${monthLabel(cross)}` : `Notice test met at ${monthLabel(r.last)}`};
-  return {met: false, text: cross == null ? `Below the notice line through ${monthLabel(r.end)}` : `Notice test first met at ${monthLabel(cross)}`};
+  const n = r.now, c = r.crossing, f = r.firstMet, also = f != null && (c == null || f < c) ? `; first met ${monthLabel(f)}` : '';
+  if (n.met) return {met: true, text: `${c < r.last ? `Notice test met since ${monthLabel(c)}` : `Notice test met at ${monthLabel(r.last)}`}${also}`};
+  if (c == null) return {met: false, text: `Below the notice line from ${monthLabel(r.last)} through ${monthLabel(r.end)}${also}`};
+  return {met: false, text: f < c ? `Notice test met again at ${monthLabel(c)}; first met ${monthLabel(f)}` : `Notice test first met at ${monthLabel(c)}`};
 }
 
-function commentary(r, w) {
-  const n = r.now, out = [], name = r.facts.contract ? `${r.facts.contract}: as` : 'As';
+function commentary(r, w, note) {
+  const n = r.now, out = [], name = r.facts.contract ? `${r.facts.contract}: as` : 'As', k = noticeCalc(r);
   out.push(`${name} of ${dateLabel(monthEnd(r.last))}, ${money(n.spend)} of the ${money(n.funded)} funded has been spent (${pct(n.funded ? n.spend / n.funded : null)}), ${money(n.cumCost)} in cost and ${money(n.cumFee)} in fee. ${money(n.remaining)} remains.`);
   const say = b => { const B = r.bases[b]; return B.runOut == null ? `funds last past ${monthLabel(r.end)}` : B.runOut === r.last ? 'funds have already run out' : `funds run out in ${monthLabel(B.runOut)}`; };
-  const others = BASES.filter(b => b !== r.basis && r.bases[b]);
-  out.push(`Under ${BASIS[r.basis]}, about ${money(r.burn[r.basis])} a month, ${say(r.basis)}${r.bases[r.basis].runOut != null && r.bases[r.basis].runOut < r.popEnd ? `, ${plural(r.popEnd - r.bases[r.basis].runOut, 'month')} before the period of performance ends` : ''}.${others.length ? ` Under ${others.map(b => `${BASIS[b]} (${money(r.burn[b])} a month) ${say(b)}`).join('; under ')}.` : ''}`);
-  const s = noticeState(r);
-  out.push(`For ${clause(r)}, cost to date plus the next ${r.N} days of cost is ${money(n.test)}, ${pct(n.base ? n.test / n.base : null)} of ${against(r)}, against a ${+(r.P * 100).toFixed(2)} percent line of ${money(n.line)}. ${s.met ? (r.crossing < r.last ? `The test has been met at every month-end since ${monthLabel(r.crossing)}.` : `The test is met at the end of ${monthLabel(r.last)}${r.last > r.first ? `, and was not met at the end of ${monthLabel(r.last - 1)}` : ''}.`) : r.crossing == null ? `The test is not met in any month through ${monthLabel(r.end)} under this burn.` : `Under this burn the test is first met at the end of ${monthLabel(r.crossing)}.`}`);
-  if (!r.lof) out.push(`Projected cost at the end of the period is ${money(r.eac)}, ${money(Math.abs(r.eac - r.facts.estimated_cost))} ${r.eac > r.facts.estimated_cost ? 'over' : 'under'} the estimated cost of ${money(r.facts.estimated_cost)}.`);
+  if (r.basis) {
+    const others = BASES.filter(b => b !== r.basis && r.bases[b]), B = r.bases[r.basis];
+    out.push(`Under ${BASIS[r.basis]}, about ${money(r.burn[r.basis])} a month, ${say(r.basis)}${B.runOut != null && B.runOut < r.popEnd ? `, ${plural(r.popEnd - B.runOut, 'month')} before the period of performance ends` : ''}.${others.length ? ` Under ${others.map(b => `${BASIS[b]} (${money(r.burn[b])} a month) ${say(b)}`).join('; under ')}.` : ''}`);
+  }
+  const c = r.crossing, f = r.firstMet;
+  out.push(`For ${clause(r)}, cost to date plus the next ${r.N} days of cost is ${k.test}, ${pct(n.base ? n.test / n.base : null)} of ${k.against}, against a ${+(r.P * 100).toFixed(2)} percent line of ${k.line}. ${n.met
+    ? (c < r.last ? `The test has been met at every month-end since ${monthLabel(c)}.` : `The test is met at the end of ${monthLabel(r.last)}${r.last > r.first ? `, and was not met at the end of ${monthLabel(r.last - 1)}` : ''}.`)
+    : c == null ? `The test is not met at any month-end from ${monthLabel(r.last)} through ${monthLabel(r.end)} under this burn.` : `Under this burn the test is ${f < c ? 'met again' : 'first met'} at the end of ${monthLabel(c)}.`}${f != null && (c == null || f < c) ? ` It was first met at the end of ${monthLabel(f)} and later fell below the line.` : ''}`);
+  if (!r.lof) {
+    const diff = r.eac - r.facts.estimated_cost;
+    out.push(!r.complete ? `The forecast ends at ${monthLabel(r.fcEnd)}, before the period of performance ends, so the projected total cost is incomplete and is not compared with the estimated cost of ${money(r.facts.estimated_cost)}.`
+      : `Projected cost at the end of the period is ${money(r.eac)}, ${Math.round(diff) === 0 ? 'equal to' : `${money(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'}`} the estimated cost of ${money(r.facts.estimated_cost)}.`);
+  }
   if (r.noticeD != null) out.push(`Paragraph (d) notice of further funds needed for the period through ${dateLabel(r.facts.funded_through.day)} falls on ${dateLabel(r.noticeD)}, sixty days before.`);
   if (w) out.push(whatIfText(r, w));
-  return out;
+  return note ? [note, ...out] : out;
 }
 
 function whatIfText(r, w) {
-  const a = runOutText(r), b = runOutText(w.r), from = Math.max(w.month, r.last), M = w.r.months.find(m => m.month === from) || w.r.end;
+  if (w.after) return `The planned action of ${money(w.amount)} is dated ${dateLabel(w.day)}, after the end of the period of performance on ${dateLabel(r.facts.pop_end.day)}, so it changes nothing here.`;
+  const a = runOutText(r), b = runOutText(w.r), from = Math.max(w.month, r.last), M = w.r.months.find(m => m.month === from);
   const nx = w.r.months.find(m => m.month >= from && m.met);
   return `Adding ${money(w.amount)} on ${dateLabel(w.day)} changes “${a}” to “${b}” under ${BASIS[r.basis]}.${r.lof ? ` From ${monthLabel(from)} the notice line is ${money(M.line)}, and the test is ${nx ? `next met at ${monthLabel(nx.month)}` : `not met through ${monthLabel(w.r.end)}`}.` : ''}`;
 }
 
 // The draft states the numbers. Everything that needs a person's judgment is a bracketed blank.
-function draftNotice(r) {
-  const n = r.now, f = r.facts, pc = +(r.P * 100).toFixed(2), who = f.contract ? ` (${f.contract})` : '';
-  const head = `[Date]\n\nTo: [Contracting Officer name], Contracting Officer\nSubject: Notice under ${clause(r)}, contract [contract number]${who}\n\n`;
-  const nums = `as of ${dateLabel(monthEnd(r.last))}, costs incurred under the contract total ${money(n.cumCost)}. Costs expected in the next ${r.N} days, ${dateLabel(r.winStart)} through ${dateLabel(r.winEnd)}, are estimated at ${money(n.window)}. Together they come to ${money(n.test)}, which is ${pct(n.base ? n.test / n.base : null)} of ${against(r)}; ${pc} percent of that is ${money(n.line)}.`;
+function draftNotice(r, note) {
+  const n = r.now, f = r.facts, pc = +(r.P * 100).toFixed(2), who = f.contract ? ` (${f.contract})` : '', k = noticeCalc(r);
+  const head = `${note ? `${note}\n\n` : ''}[Date]\n\nTo: [Contracting Officer name], Contracting Officer\nSubject: Notice under ${clause(r)}, contract [contract number]${who}\n\n`;
+  const nums = `as of ${dateLabel(monthEnd(r.last))}, costs incurred under the contract total ${k.cost}. Costs expected in the next ${r.N} days, ${dateLabel(r.winStart)} through ${dateLabel(r.winEnd)}, are estimated at ${k.window}. Together they come to ${k.test}, which is ${pct(n.base ? n.test / n.base : null)} of ${k.against}; ${pc} percent of that is ${k.line}.`;
   const body = r.lof
     ? `Under paragraph (c) of the Limitation of Funds clause, [contractor name] notifies the Contracting Officer that, ${nums}\n\nThe estimated amount of additional funds required to continue performance for the period specified in the Schedule is $[amount]. [Basis of the estimate.] [When the funds will be required.]`
     : `Under paragraph (b) of the Limitation of Cost clause, [contractor name] notifies the Contracting Officer that, ${nums}\n\nUnder paragraph (c), the revised estimate of the total cost of performing this contract is $[amount]. [Basis of the revised estimate.]`;
   return `${head}${body}\n\n[Anything else the contract requires.]\n\n[Name, title]`;
+}
+const draftHTML = t => esc(t).replace(/\[[^\]]*\]/g, m => `<mark>${m}</mark>`);
+
+// ---------- markup: tables and chart ----------
+const mark = (c, glyph, w) => `<span class="st"><i class="${c}" aria-hidden="true">${glyph}</i>${w}</span>`;
+function table(cols, rows) {
+  return `<table><thead><tr>${cols.map((c, i) => `<th scope="col"${i && c.l ? ' class="l"' : ''}>${esc(c.h)}</th>`).join('')}</tr></thead><tbody>${
+    rows.map(r => `<tr${r.cls ? ` class="${r.cls}"` : ''}>${r.c.map((x, i) => `<td${i && cols[i].l ? ' class="l"' : ''}>${cols[i].html ? x : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+function monthsHTML(r) {
+  const cols = [{h: 'Month'}, {h: 'Source', l: 1}, {h: 'Cost'}, {h: 'Fee'}, {h: 'Cumulative spend'}, {h: 'Funded'}, {h: 'Remaining'}, {h: `Cost to date + next ${r.N} days`}, {h: 'Notice line'}, {h: 'Test', l: 1, html: 1}];
+  return table(cols, r.months.map(m => ({cls: m.actual ? '' : 'proj', c: [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', money(m.cost), money(m.fee), money(m.spend), money(m.funded), money(m.remaining), money(m.test), money(m.line), m.met ? mark('r', '!', 'Met') : mark('n', '–', 'Not met')]})));
+}
+function linesHTML(L, r, d) {
+  const hasSpend = L.some(l => l.spent != null), fc = r.basis === 'forecast' && !d.has.forecastLines;
+  const cols = [{h: 'Line'}, {h: 'Funded'}, ...(hasSpend ? [{h: 'Spent to date'}, {h: 'Remaining'}, {h: 'Percent expended'}, {h: 'Run-out', l: 1}] : [])];
+  const rows = L.map(l => ({c: [l.ln, money(l.funded), ...(hasSpend ? [money(l.spent), money(l.remaining), pct(l.pct), l.runOut] : [])]}));
+  const note = !hasSpend ? 'Actual cost has no line column, so only funding is split by line.' : fc ? 'The forecast has no line column, so run-out by line needs a trailing average: pick one in Settings.' : `Run-out under ${BASIS[r.basis] || 'no burn'}, line by line.`;
+  return {html: table(cols, rows), note};
+}
+// SVG markup only: every attribute has a value, so the same string is valid inside the page and as a standalone XML file.
+function chartSVG(r, W) {
+  const M = r.months, n = M.length, H = W < 520 ? 260 : 380, L = 54, R = 10, top = 14, bot = 30, f = r.facts;
+  const hi = Math.max(f.total_value, ...M.map(m => Math.max(m.funded, m.spend))) * 1.06 || 1;
+  const raw = hi / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => s >= raw);
+  const x = t => L + (W - L - R) * t / n, y = val => Math.round(top + (H - top - bot) * (1 - Math.max(0, val) / hi)) + .5, kOf = i => i - r.first;
+  let s = '';
+  const lastK = kOf(r.last);
+  if (lastK + 1 < n) s += `<rect x="${x(lastK + 1)}" y="${top}" width="${x(n) - x(lastK + 1)}" height="${H - top - bot}" fill="var(--panel)"/>`;
+  for (let g = 0; g <= hi; g += step) s += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="var(--rule)"/><text x="${L - 8}" y="${y(g) + 4}" text-anchor="end">${compact(g)}</text>`;
+  const every = [1, 2, 3, 6, 12].find(k => (W - L - R) / n * k >= 58) || 24;
+  M.forEach((m, k) => { if ((m.month % 12) % every === 0 || (every > 12 && m.month % 24 === 0)) s += `<text x="${(x(k) + x(k + 1)) / 2}" y="${H - 8}" text-anchor="middle">${monthLabel(m.month).replace(/ 20(\d\d)$/, ' ’$1')}</text>`; });
+  const pe = kOf(r.popEnd) + 1;
+  if (pe <= n) s += `<line x1="${x(pe)}" x2="${x(pe)}" y1="${top}" y2="${H - bot}" stroke="var(--slate)" stroke-dasharray="2 3"/>`;
+  s += `<line x1="${L}" x2="${W - R}" y1="${y(f.total_value)}" y2="${y(f.total_value)}" stroke="var(--slate)" stroke-dasharray="6 4"/>`;
+  s += `<path d="M${x(0)},${y(M[0].funded)}${M.map((m, k) => `${k ? `V${y(m.funded)}` : ''}H${x(k + 1)}`).join('')}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>`;
+  const pts = [[x(0), y(0)], ...M.map((m, k) => [x(k + 1), y(m.spend)])];
+  s += `<polyline points="${pts.slice(0, lastK + 2).join(' ')}" fill="none" stroke="var(--violet)" stroke-width="3" stroke-linejoin="round"/>`;
+  if (lastK + 1 < n) s += `<polyline points="${pts.slice(lastK + 1).join(' ')}" fill="none" stroke="var(--violet)" stroke-width="3" stroke-dasharray="7 5" stroke-linejoin="round"/>`;
+  if (r.runOut != null) {
+    const k = kOf(r.runOut), cx = x(k + 1), cy = y(M[k].spend), lab = `Runs out ${monthLabel(r.runOut)}`, right = cx + lab.length * 7 + 12 < W;
+    s += `<circle cx="${cx}" cy="${cy}" r="6" fill="var(--red)" stroke="var(--bg)" stroke-width="2"/><text class="v" x="${right ? cx + 10 : cx - 10}" y="${cy - 10}" text-anchor="${right ? 'start' : 'end'}">${lab}</text>`;
+  }
+  s += `<line id="cur" x1="0" x2="0" y1="${top}" y2="${H - bot}" stroke="var(--ink)" stroke-opacity=".35" display="none"/>`;
+  return {svg: s, h: H, x, n};
+}
+function exportSVG(r) {
+  const W = 1000, g = chartSVG(r, W), css = 'text{font:13px system-ui,sans-serif;fill:#56606c}text.v{font-weight:800;fill:#c9302c}';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${g.h + 40}" viewBox="0 -40 ${W} ${g.h + 40}" style="--bg:#fff;--ink:#101418;--slate:#56606c;--rule:#e3e6ea;--panel:#f6f7f9;--violet:#6f56d9;--red:#c9302c"><style>${css}</style><rect y="-40" width="100%" height="100%" fill="#fff"/><text x="10" y="-16" style="font-size:18px;font-weight:800;fill:#101418">${esc(`${r.facts.contract || 'Contract'}: funded value and cumulative spend. ${headline(r)}.`)}</text>${g.svg}</svg>`;
 }
 
 // ---------- exports (as in Bridge) ----------
@@ -592,19 +727,19 @@ forecast: `month,line,cost,fee
 `,
 };
 
-return {parseNumber, parseTable, parseDate, parseMonth, readTable, readFacts, readAll, readWhatIf, analyze, byLine, windowCost, monthLabel, dateLabel, monthEnd, ym, dim,
-  money, pct, compact, clause, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, safeCell, toTSV, toCSV, monthRows, SAMPLES, TEMPLATES, BASES, BASIS};
+return {parseNumber, readMoney, parseTable, parseDate, parseMonth, readTable, readFacts, readAll, readWhatIf, analyze, whatIf, byLine, windowCost, monthLabel, dateLabel, monthEnd, ym, dim,
+  esc, joinAnd, money, cents, tied, pct, compact, clause, noticeCalc, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, draftHTML, sampleState, sampleNote,
+  mark, monthsHTML, linesHTML, chartSVG, exportSVG, safeCell, toTSV, toCSV, monthRows, SAMPLES, SAMPLE_WHATIF, TEMPLATES, BASES, BASIS, PART};
 })();
 if (typeof module !== 'undefined') module.exports = HeadroomCore;
 </script>
 <script>
 {
-const C = HeadroomCore, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const C = HeadroomCore, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], esc = C.esc, M$ = C.money;
 // Inside a sandboxed frame (an embedded preview) downloads and printing are refused, so those buttons give way to copy.
 const framed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
-const KEYS = ['facts', 'funding', 'actuals', 'forecast'];
-const S = {basis: 'forecast', wd: '', wa: '', text: {}, sample: true};
+const KEYS = ['facts', 'funding', 'actuals', 'forecast'], BOX = {'Contract facts': 'facts', 'Funding actions': 'funding', 'Actual cost': 'actuals', 'Forecast': 'forecast'};
+const S = {basis: 'forecast', wd: '', wa: '', text: {}};
 let view = {}, ro = null;
 
 const say = t => { $('#live').textContent = ''; setTimeout(() => { $('#live').textContent = t; }, 30); };
@@ -632,135 +767,108 @@ function download(name, type, data) {
 
 // ---------- compute ----------
 function compute() {
-  const rd = C.readAll(S.text), v = {rd};
+  const rd = C.readAll(S.text), wi = C.readWhatIf(S.wd, S.wa), st = C.sampleState(S.text, S.wd, S.wa), v = {rd, wi, st, note: C.sampleNote(st)};
   if (rd.errors.length) return v;
-  // The what-if is checked like a pasted row, and refused with its fix in the same message box.
-  const wi = C.readWhatIf(S.wd, S.wa), extra = wi.extra;
-  if (wi.errors.length) { rd.errors.push(...wi.errors); return v; }
   const r = v.r = C.analyze(rd.d, {basis: S.basis});
   if (r.basis !== S.basis) rd.warnings.unshift({msg: `${S.basis === 'forecast' ? 'There is no forecast' : `There are fewer than ${S.basis === 't3' ? 3 : 6} months of actual cost`}, so ${C.BASIS[r.basis]} is used.`});
-  if (extra) v.w = {...extra, r: C.analyze(rd.d, {basis: r.basis, extra: [extra]})};
+  if (wi.extra) v.w = C.whatIf(rd.d, r, wi.extra); // a refused what-if leaves the analysis standing without it
   v.lines = C.byLine(rd.d, r.basis);
   return v;
 }
 
 // ---------- chart ----------
-function chart(v, W) {
-  const r = v.r, M = r.months, n = M.length, H = W < 520 ? 260 : 380, L = 54, R = 10, top = 14, bot = 30, f = r.facts;
-  const hi = Math.max(f.total_value, ...M.map(m => Math.max(m.funded, m.spend))) * 1.06 || 1;
-  const raw = hi / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => s >= raw);
-  const x = t => L + (W - L - R) * t / n, y = val => Math.round(top + (H - top - bot) * (1 - val / hi)) + .5, kOf = i => i - r.first;
-  let s = '';
-  const lastK = kOf(r.last);
-  if (lastK + 1 < n) s += `<rect x="${x(lastK + 1)}" y="${top}" width="${x(n) - x(lastK + 1)}" height="${H - top - bot}" fill="var(--panel)"/>`;
-  for (let g = 0; g <= hi; g += step) s += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="var(--rule)"/><text x="${L - 8}" y="${y(g) + 4}" text-anchor="end">${C.compact(g)}</text>`;
-  const every = [1, 2, 3, 6, 12].find(k => (W - L - R) / n * k >= 58) || 24;
-  M.forEach((m, k) => { if ((m.month % 12) % every === 0 || (every > 12 && m.month % 24 === 0)) s += `<text x="${(x(k) + x(k + 1)) / 2}" y="${H - 8}" text-anchor="middle">${C.monthLabel(m.month).replace(/ 20(\d\d)$/, ' ’$1')}</text>`; });
-  const pe = kOf(r.popEnd) + 1;
-  if (pe <= n) s += `<line x1="${x(pe)}" x2="${x(pe)}" y1="${top}" y2="${H - bot}" stroke="var(--slate)" stroke-dasharray="2 3"/>`;
-  s += `<line x1="${L}" x2="${W - R}" y1="${y(f.total_value)}" y2="${y(f.total_value)}" stroke="var(--slate)" stroke-dasharray="6 4"/>`;
-  s += `<path d="M${x(0)},${y(M[0].funded)}${M.map((m, k) => `${k ? `V${y(m.funded)}` : ''}H${x(k + 1)}`).join('')}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>`;
-  const pts = [[x(0), y(0)], ...M.map((m, k) => [x(k + 1), y(m.spend)])];
-  s += `<polyline points="${pts.slice(0, lastK + 2).join(' ')}" fill="none" stroke="var(--violet)" stroke-width="3" stroke-linejoin="round"/>`;
-  if (lastK + 1 < n) s += `<polyline points="${pts.slice(lastK + 1).join(' ')}" fill="none" stroke="var(--violet)" stroke-width="3" stroke-dasharray="7 5" stroke-linejoin="round"/>`;
-  if (r.runOut != null) {
-    const k = kOf(r.runOut), cx = x(k + 1), cy = y(M[k].spend), lab = `Runs out ${C.monthLabel(r.runOut)}`, right = cx + lab.length * 7 + 12 < W;
-    s += `<circle cx="${cx}" cy="${cy}" r="6" fill="var(--red)" stroke="var(--bg)" stroke-width="2"/><text class="v" x="${right ? cx + 10 : cx - 10}" y="${cy - 10}" text-anchor="${right ? 'start' : 'end'}">${lab}</text>`;
-  }
-  s += `<line id="cur" x1="0" x2="0" y1="${top}" y2="${H - bot}" stroke="var(--ink)" stroke-opacity=".35" hidden/>`;
-  return {svg: s, h: H, x, n};
-}
 function draw() {
   const fig = $('#fig');
   if (!fig || !view.r) return;
   const W = fig.clientWidth;
   // A frame sized after the script runs may never be painted, so the width is tried again for 15 seconds, drawing at a phone width meanwhile.
   if (!W) { clearTimeout(draw.t); if ((draw.n = (draw.n || 0) + 1) < 60) draw.t = setTimeout(draw, 250); } else draw.n = 0;
-  const w = W || 320, g = chart(view, w), svg = fig.querySelector('svg');
+  const w = W || 320, g = C.chartSVG(view.r, w), svg = fig.querySelector('svg');
   svg.setAttribute('viewBox', `0 0 ${w} ${g.h}`);
   svg.innerHTML = g.svg;
   view.g = g;
 }
 function tip(k) {
   const t = $('#tip'), cur = $('#cur'), g = view.g, m = view.r && view.r.months[k];
-  if (!m || !g) { t.hidden = true; if (cur) cur.setAttribute('hidden', ''); return; }
+  if (!m || !g) { t.hidden = true; if (cur) cur.setAttribute('display', 'none'); return; }
   view.k = k;
   const add = (tag, txt) => { const e = document.createElement(tag); e.textContent = txt; t.append(e); };
   t.textContent = '';
-  add('b', C.monthLabel(m.month)); add('div', `Funded ${C.money(m.funded)}`); add('div', `Spent ${C.money(m.spend)} (${m.actual ? 'actual' : 'projected'})`); add('div', `Remaining ${C.money(m.remaining)}`);
+  add('b', C.monthLabel(m.month)); add('div', `Funded ${M$(m.funded)}`); add('div', `Spent ${M$(m.spend)} (${m.actual ? 'actual' : 'projected'})`); add('div', `Remaining ${M$(m.remaining)}`);
   const cx = g.x(k + 1);
-  cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.removeAttribute('hidden');
+  cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.removeAttribute('display');
   t.hidden = false;
   const fig = $('#fig'), sc = fig.clientWidth / (+fig.querySelector('svg').viewBox.baseVal.width || 1);
   t.style.left = Math.max(0, Math.min(cx * sc + 12, fig.clientWidth - t.offsetWidth)) + 'px';
   t.style.top = '8px';
 }
 
-// ---------- tables ----------
-const mark = (c, glyph, w) => `<span class="st"><i class="${c}" aria-hidden="true">${glyph}</i>${w}</span>`;
-function table(cols, rows) {
-  return `<table><thead><tr>${cols.map((c, i) => `<th scope="col"${i && c.l ? ' class="l"' : ''}>${esc(c.h)}</th>`).join('')}</tr></thead><tbody>${
-    rows.map(r => `<tr${r.cls ? ` class="${r.cls}"` : ''}>${r.c.map((x, i) => `<td${i && cols[i].l ? ' class="l"' : ''}>${cols[i].html ? x : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
-}
-const M$ = C.money;
-function monthsTable(r) {
-  const cols = [{h: 'Month'}, {h: 'Source', l: 1}, {h: 'Cost'}, {h: 'Fee'}, {h: 'Cumulative spend'}, {h: 'Funded'}, {h: 'Remaining'}, {h: `Cost to date + next ${r.N} days`}, {h: 'Notice line'}, {h: 'Test', l: 1, html: 1}];
-  return table(cols, r.months.map(m => ({cls: m.actual ? '' : 'proj', c: [C.monthLabel(m.month), m.actual ? 'Actual' : 'Projected', M$(m.cost), M$(m.fee), M$(m.spend), M$(m.funded), M$(m.remaining), M$(m.test), M$(m.line), m.met ? mark('r', '!', 'Met') : mark('n', '–', 'Not met')]})));
-}
-function linesTable(v) {
-  const L = v.lines, hasSpend = L.some(l => l.spent != null), fc = v.r.basis === 'forecast' && !v.rd.d.has.forecastLines;
-  const cols = [{h: 'Line'}, {h: 'Funded'}, ...(hasSpend ? [{h: 'Spent to date'}, {h: 'Remaining'}, {h: 'Percent expended'}, {h: 'Run-out', l: 1}] : [])];
-  const ro = l => l.runOut === undefined ? '–' : l.runOut == null ? `Past ${C.monthLabel(v.r.end)}` : l.runOut === v.r.last ? `By ${C.monthLabel(v.r.last)}` : C.monthLabel(l.runOut);
-  const rows = L.map(l => ({c: [l.ln, M$(l.funded), ...(hasSpend ? [M$(l.spent), M$(l.remaining), C.pct(l.pct), ro(l)] : [])]}));
-  const note = !hasSpend ? 'Actual cost has no line column, so only funding is split by line.' : fc ? 'The forecast has no line column, so run-out by line needs a trailing average: pick one in Settings.' : `Run-out under ${C.BASIS[v.r.basis]}, line by line.`;
-  return {html: table(cols, rows), note};
-}
-
 // ---------- paint ----------
+const where = e => `${e.table ? `${e.table}${e.row ? `, row ${e.row}` : ''}${e.col ? `, column ${e.col}` : ''}. ` : ''}`;
 function paintMsgs(v) {
-  const rd = v.rd, where = e => `${e.table ? `${e.table}${e.row ? `, row ${e.row}` : ''}${e.col ? `, column ${e.col}` : ''}. ` : ''}`;
+  const rd = v.rd;
   let h = '';
   if (rd.errors.length) h += `<div class="msg bad"><b>This data could not be read.</b><ul>${rd.errors.slice(0, 8).map(e => `<li>${esc(where(e) + e.msg)} ${esc(e.fix || '')}</li>`).join('')}</ul>${rd.errors.length > 8 ? `<span>And ${rd.errors.length - 8} more.</span>` : ''}</div>`;
-  else h += `<div class="msg ok"><span>${S.sample ? 'Sample data is loaded. ' : ''}Read ${rd.d.funding.length} funding actions, ${rd.d.actuals.length} actual rows and ${rd.d.forecast.length} forecast rows.${rd.ignored.length ? ` Columns not used: ${esc(rd.ignored.join('; '))}.` : ''}</span></div>`;
+  else h += `<div class="msg ok"><span>${v.st && v.st.mode === 'sample' ? 'Sample data is loaded. ' : ''}Read ${rd.d.funding.length} funding actions, ${rd.d.actuals.length} actual rows and ${rd.d.forecast.length} forecast rows.${rd.ignored.length ? ` Columns not used: ${esc(rd.ignored.join('; '))}.` : ''}</span></div>`;
   const note = w => `<li>${esc(where(w) + w.msg)}</li>`;
   if (rd.warnings.length) h += `<div class="msg"><b>Check these</b><ul>${rd.warnings.slice(0, 6).map(note).join('')}</ul>${rd.warnings.length > 6 ? `<details><summary>And ${rd.warnings.length - 6} more.</summary><ul>${rd.warnings.slice(6).map(note).join('')}</ul></details>` : ''}</div>`;
   $('#msgs').innerHTML = h;
+  // Point each box, and each what-if field, at its own error.
+  const bad = new Set(rd.errors.map(e => BOX[e.table]).filter(Boolean));
+  for (const k of KEYS) { const t = $('#t-' + k); if (bad.has(k)) { t.setAttribute('aria-invalid', 'true'); t.setAttribute('aria-describedby', 'msgs'); } else { t.removeAttribute('aria-invalid'); t.removeAttribute('aria-describedby'); } }
+  const wiErr = (v.wi && v.wi.errors) || [], p = $('#wiErr');
+  for (const [id, field] of [['#wd', 'date'], ['#wa', 'amount']]) { const i = $(id); if (wiErr.some(e => e.field === field)) { i.setAttribute('aria-invalid', 'true'); i.setAttribute('aria-describedby', 'wiErr'); } else { i.removeAttribute('aria-invalid'); i.removeAttribute('aria-describedby'); } }
+  p.textContent = wiErr.map(e => `What-if ${e.field}: ${e.msg} ${e.fix}`).join(' ');
+  p.hidden = !wiErr.length;
+  if (wiErr.length) $('#setd').open = true;
 }
+function errorPanel(items) {
+  $('#out').innerHTML = `<section class="band"><div class="wrap"><div class="err" role="alert"><h1>This data could not be read</h1><ul>${items.slice(0, 8).map(x => `<li><b>${esc(where(x).trim() || 'Error.')}</b> ${esc(x.msg)} ${esc(x.fix || '')}</li>`).join('')}</ul>${items.length > 8 ? `<p>And ${items.length - 8} more.</p>` : ''}<div class="tools"><button class="btn primary" type="button" data-act="go">Fix your data</button><button class="btn" type="button" data-act="sample">Load the sample</button></div></div></div></section>`;
+}
+// Any failure clears the results, so figures from an earlier build never stay on screen.
 function render() {
-  const v = view = compute();
   if (ro) ro.disconnect();
-  paintMsgs(v);
-  if (v.rd.errors.length) {
-    const e = v.rd.errors;
-    $('#out').innerHTML = `<section class="band"><div class="wrap"><div class="err" role="alert"><h1>This data could not be read</h1><ul>${e.slice(0, 8).map(x => `<li><b>${esc(x.table || '')}${x.row ? `, row ${x.row}` : ''}${x.col ? `, column ${esc(x.col)}` : ''}.</b> ${esc(x.msg)} ${esc(x.fix || '')}</li>`).join('')}</ul>${e.length > 8 ? `<p>And ${e.length - 8} more.</p>` : ''}<div class="tools"><button class="btn primary" type="button" data-act="go">Fix your data</button><button class="btn" type="button" data-act="sample">Load the sample</button></div></div></div></section>`;
-    return;
+  try { paint(); }
+  catch (err) {
+    view = {};
+    const e = {msg: 'The analysis could not be built from this data, so the results were cleared.', fix: 'Check the notes under the data boxes, or load the sample. If it keeps happening, the page has a bug.'};
+    errorPanel([e]);
+    $('#msgs').innerHTML = `<div class="msg bad"><b>${esc(e.msg)}</b> ${esc(e.fix)}</div>`;
   }
-  const r = v.r, n = r.now, f = r.facts, ns = C.noticeState(r), pc = +(r.P * 100).toFixed(2);
-  v.draft = C.draftNotice(r); v.cmt = C.commentary(r, v.w);
-  const ref = r.lof ? `For reference only: projected cost through ${C.dateLabel(r.facts.pop_end.day)} under ${C.BASIS[r.basis]} is ${M$(r.eac)}, ${M$(r.eac - n.allot)} more than is allotted for cost now.` : `For reference only: projected cost through ${C.dateLabel(r.facts.pop_end.day)} under ${C.BASIS[r.basis]} is ${M$(r.eac)}.`;
+}
+function paint() {
+  const v = view = compute();
+  paintMsgs(v);
+  if (v.rd.errors.length) return errorPanel(v.rd.errors);
+  const r = v.r, n = r.now, f = r.facts, ns = C.noticeState(r), pc = +(r.P * 100).toFixed(2), k = C.noticeCalc(r), st = v.st;
+  v.draft = C.draftNotice(r, v.note); v.cmt = C.commentary(r, v.w, v.note);
+  const ref = !r.complete ? `For reference only: the forecast ends at ${C.monthLabel(r.fcEnd)}, before the period of performance ends, so there is no complete projected total.`
+    : `For reference only: projected cost through ${C.dateLabel(f.pop_end.day)} under ${C.BASIS[r.basis] || 'actuals only'} is ${M$(r.eac)}${r.lof ? `, ${M$(Math.abs(r.eac - n.allot))} ${r.eac >= n.allot ? 'more' : 'less'} than is allotted for cost now` : ''}.`;
   const tile = (label, val, sub) => `<div class="kpi"><span>${esc(label)}</span><b>${val}</b>${sub ? `<i>${esc(sub)}</i>` : ''}</div>`;
-  const B = r.bases[r.basis], soon = B.runOut != null && B.runOut < r.popEnd;
-  const lead = B.runOut == null ? `under ${C.BASIS[r.basis]}, with ${M$(B.end.remaining)} left at ${C.monthLabel(r.end)}.` : `under ${C.BASIS[r.basis]}${soon ? `, ${C.monthLabel(r.popEnd) === C.monthLabel(B.runOut) ? '' : `${r.popEnd - B.runOut} month${r.popEnd - B.runOut === 1 ? '' : 's'} before the period of performance ends`}` : ''}.`;
+  const B = r.basis && r.bases[r.basis], soon = B && B.runOut != null && B.runOut < r.popEnd;
+  const lead = !B ? 'No burn is available to project from.' : B.runOut == null ? `under ${C.BASIS[r.basis]}, with ${M$(B.end.remaining)} left at ${C.monthLabel(r.end)}.` : `under ${C.BASIS[r.basis]}${soon ? `, ${r.popEnd - B.runOut} month${r.popEnd - B.runOut === 1 ? '' : 's'} before the period of performance ends` : ''}.`;
   const runRow = b => { const t = C.runOutText(r, b); return `<tr><td>${esc(C.BASIS[b].replace(/^the /, '').replace(/^./, c => c.toUpperCase()))}</td><td>${r.bases[b] ? M$(r.burn[b]) : '–'}</td><td class="l">${t ? esc(t.replace(/^Funds /, '').replace(/^./, c => c.toUpperCase())) : `Needs ${b === 'forecast' ? 'a forecast' : `${b === 't3' ? 3 : 6} months of actuals`}`}</td></tr>`; };
-  const lt = v.lines && linesTable(v);
+  const lt = v.lines && C.linesHTML(v.lines, r, v.rd.d), sp = n.spend, sm = C.tied([n.cumCost, n.cumFee], sp);
+  const who = st.mode === 'sample' ? 'Sample data, invented' : st.mode === 'mixed' ? 'Sample, edited' : 'Your data';
   $('#out').innerHTML = `
+  ${st.mode === 'mixed' ? `<section class="band tight" style="padding-top:clamp(20px,3vw,40px)"><div class="wrap"><div class="msg" role="status" style="margin:0"><b>Sample data is mixed into this analysis.</b><span>${esc(C.joinAnd(st.names).replace(/^./, c => c.toUpperCase()))} still hold${st.names.length > 1 ? '' : 's'} the invented sample. The figures below include ${st.names.length > 1 ? 'them' : 'it'}.</span><div class="tools"><button class="btn primary" type="button" data-act="clearsample">Clear the sample parts and rebuild</button></div></div></div></section>` : ''}
   <section class="band"><div class="wrap hero">
     <div class="slab">
-      <div class="who">${S.sample ? 'Sample data, invented · ' : 'Your data · '}${esc(f.contract || 'Contract')} · ${f.funding === 'incremental' ? 'incrementally funded' : 'fully funded'}</div>
+      <div class="who">${esc(who)} · ${esc(f.contract || 'Contract')} · ${f.funding === 'incremental' ? 'incrementally funded' : 'fully funded'}</div>
       <h1>${esc(C.headline(r))}</h1>
       <p class="lead">${esc(lead)}</p>
       <div class="tone">${ns.met ? '<span class="dn" aria-hidden="true">!</span>' : '<span class="up" aria-hidden="true">✓</span>'}${esc(ns.text)}</div>
       <div class="kpis">
         ${tile(`Funded at ${C.monthLabel(r.last)}`, M$(n.funded), `of ${M$(f.total_value)} total value`)}
-        ${tile('Spent to date', M$(n.spend), `cost ${M$(n.cumCost)}, fee ${M$(n.cumFee)}`)}
+        ${tile('Spent to date', sm(sp), `cost ${sm(n.cumCost)}, fee ${sm(n.cumFee)}`)}
         ${tile('Funds remaining', M$(n.remaining), '')}
         ${tile('Percent expended', C.pct(n.funded ? n.spend / n.funded : null), 'spent ÷ funded')}
-        ${tile('Monthly burn', M$(r.burn[r.basis]), C.BASIS[r.basis].replace(/^the /, ''))}
-        ${tile(`${pc}% notice line`, M$(n.line), `test amount ${M$(n.test)}`)}
+        ${tile('Monthly burn', B ? M$(r.burn[r.basis]) : '–', r.basis ? C.BASIS[r.basis].replace(/^the /, '') : 'none')}
+        ${tile(`${pc}% notice line`, k.line, `test amount ${k.test}`)}
       </div>
     </div>
     <div class="pane">
-      <div id="fighead"><h3>Funded value and cumulative spend</h3><p class="sub">Spend is cost plus fee. Shaded months are projected under ${esc(C.BASIS[r.basis])}.</p></div>
+      <div id="fighead"><h3>Funded value and cumulative spend</h3><p class="sub">Spend is cost plus fee. Shaded months are projected under ${esc(C.BASIS[r.basis] || 'no burn')}.</p></div>
       <ul class="legend">
         <li><svg width="22" height="10" aria-hidden="true"><path d="M1 8H11V2H21" fill="none" stroke="var(--ink)" stroke-width="2.5"/></svg>Funded</li>
         <li><svg width="22" height="10" aria-hidden="true"><path d="M1 5H21" stroke="var(--violet)" stroke-width="3"/></svg>Spent, actual</li>
@@ -776,29 +884,30 @@ function render() {
   <section class="band tight"><div class="wrap two">
     <div class="pane"><h2>Notice test, ${esc(C.clause(r)).replace(/FAR [\d.-]+/, m => `<span style="white-space:nowrap">${m}</span>`)}</h2>
       <dl class="calc">
-        <dt>Cost to date, through ${esc(C.dateLabel(C.monthEnd(r.last)))}</dt><dd>${M$(n.cumCost)}</dd>
-        <dt>+ cost expected ${esc(C.dateLabel(r.winStart))} to ${esc(C.dateLabel(r.winEnd))} (${r.N} days)</dt><dd>${M$(n.window)}</dd>
-        <dt class="sum">= Test amount</dt><dd class="sum">${M$(n.test)}</dd>
-        <dt>${r.lof ? 'Allotted for cost (funding less fee portions)' : 'Estimated cost, exclusive of fee'}</dt><dd>${M$(n.base)}</dd>
-        <dt>× ${pc}% = notice line</dt><dd>${M$(n.line)}</dd>
+        <dt>Cost to date, through ${esc(C.dateLabel(C.monthEnd(r.last)))}</dt><dd>${k.cost}</dd>
+        <dt>+ cost expected ${esc(C.dateLabel(r.winStart))} to ${esc(C.dateLabel(r.winEnd))} (${r.N} days)</dt><dd>${k.window}</dd>
+        <dt class="sum">= Test amount</dt><dd class="sum">${k.test}</dd>
+        <dt>${r.lof ? 'Allotted for cost (funding less fee portions)' : 'Estimated cost, exclusive of fee'}</dt><dd>${k.base}</dd>
+        <dt>× ${pc}% = notice line</dt><dd>${k.line}</dd>
       </dl>
-      <p class="verdict">${ns.met ? mark('r', '!', '') : mark('g', '✓', '')}<span>${esc(n.met ? `The test amount is ${M$(n.test - n.line)} over the line (${C.pct(n.base ? n.test / n.base : null)} of ${r.lof ? 'allotted' : 'estimated cost'}).` : `The test amount is ${M$(n.line - n.test)} under the line (${C.pct(n.base ? n.test / n.base : null)} of ${r.lof ? 'allotted' : 'estimated cost'}).`)}</span></p>
-      <p class="sub">${esc(ns.text)}. Cost only, no fee. The next ${r.N} days use ${esc(C.BASIS[r.basis])}. Each month’s test is in the monthly table.</p>
+      ${k.cents ? '<p class="sub">Shown in cents, because whole dollars rounded on their own would not add up.</p>' : ''}
+      <p class="verdict">${ns.met ? C.mark('r', '!', '') : C.mark('g', '✓', '')}<span>${esc(`The test amount is ${C.tied([n.test], n.test)(Math.abs(n.test - n.line))} ${n.met ? 'over' : 'under'} the line (${C.pct(n.base ? n.test / n.base : null)} of ${r.lof ? 'allotted' : 'estimated cost'}).`)}</span></p>
+      <p class="sub">${esc(ns.text)}. Cost only, no fee. The next ${r.N} days use ${esc(C.BASIS[r.basis] || 'no burn')}. Each month’s test is in the monthly table.</p>
     </div>
     <div class="pane"><h2>Run-out</h2>
       <div class="scroll"><table><thead><tr><th scope="col">Burn</th><th scope="col">A month</th><th scope="col" class="l">Run-out</th></tr></thead><tbody>${C.BASES.map(runRow).join('')}</tbody></table></div>
-      ${v.w ? `<h3 style="margin-top:12px">What-if</h3><p>${esc(C.whatIfText(r, v.w))}</p>` : '<p class="sub">Add a planned funding action in Settings to see the new run-out.</p>'}
+      ${v.w ? `<h3 style="margin-top:12px">What-if</h3><p>${esc(C.whatIfText(r, v.w))}</p>` : v.wi.errors.length ? '<p class="sub">The what-if was not applied: see the message under its fields in Settings.</p>' : '<p class="sub">Add a planned funding action in Settings to see the new run-out.</p>'}
     </div>
   </div></section>
   <section class="band tight"><div class="wrap two">
-    <div><h2>Commentary</h2><div class="cmt">${v.cmt.map(p => `<p>${esc(p)}</p>`).join('')}</div><div class="tools"><button class="btn" type="button" data-act="copycmt">Copy commentary</button></div></div>
+    <div><h2>Commentary</h2><div class="cmt">${v.cmt.map((p, i) => `<p${v.note && !i ? ' class="sub"' : ''}>${esc(p)}</p>`).join('')}</div><div class="tools"><button class="btn" type="button" data-act="copycmt">Copy commentary</button></div></div>
     <div><h2>Draft notice</h2><p class="sub" style="margin-bottom:8px">Numbers are filled in. Bracketed parts are for a person to write. Whether to send a notice, and what it says, is a judgment this page does not make; the contract's clauses govern.</p>
-      <div class="draft" id="draft">${esc(v.draft).replace(/\[[^\]]*\]/g, m => `<mark>${m}</mark>`)}</div>
+      <div class="draft" id="draft">${C.draftHTML(v.draft)}</div>
       <p class="sub" style="margin-top:8px">${esc(ref)}</p>
       <div class="tools"><button class="btn" type="button" data-act="copydraft">Copy the draft</button></div></div>
   </div></section>
   ${lt ? `<section class="band tight"><div class="wrap"><h2>By line</h2><div class="scroll">${lt.html}</div><p class="sub">${esc(lt.note)}</p></div></section>` : ''}
-  <section class="band tight"><div class="wrap"><h2>By month</h2><div class="scroll">${monthsTable(r)}</div>
+  <section class="band tight"><div class="wrap"><h2>By month</h2><div class="scroll">${C.monthsHTML(r)}</div>
     <div class="tools"><button class="btn" type="button" data-act="copymonths">Copy table for Excel</button><button class="btn" type="button" data-act="csvmonths" data-dl>Download CSV</button></div></div></section>`;
   $$('[data-dl]').forEach(b => { b.hidden = framed; });
   const fig = $('#fig');
@@ -811,23 +920,17 @@ function render() {
   draw.n = 0; draw();
   ro = new ResizeObserver(() => draw()); ro.observe($('#fighead'));
 }
-function exportSVG() {
-  const W = 1000, g = chart(view, W), css = `text{font:13px system-ui,sans-serif;fill:#56606c}text.v{font-weight:800;fill:#c9302c}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${g.h + 40}" viewBox="0 -40 ${W} ${g.h + 40}" style="--bg:#fff;--ink:#101418;--slate:#56606c;--rule:#e3e6ea;--panel:#f6f7f9;--violet:#6f56d9;--red:#c9302c"><style>${css}</style><rect y="-40" width="100%" height="100%" fill="#fff"/><text x="10" y="-16" style="font-size:18px;font-weight:800;fill:#101418">${esc(`${view.r.facts.contract || 'Contract'}: funded value and cumulative spend. ${C.headline(view.r)}.`)}</text>${g.svg}</svg>`;
-}
 
 // ---------- controls ----------
-function sync() {
-  for (const k of KEYS) $('#t-' + k).value = S.text[k] || '';
-  $('#b' + {forecast: 'F', t3: '3', t6: '6'}[S.basis]).checked = true;
-  $('#wd').value = S.wd; $('#wa').value = S.wa;
-}
+const RADIO = {forecast: 'F', t3: '3', t6: '6'};
 function load(texts, sample) {
-  S.text = texts; S.sample = !!sample;
-  if (sample) { S.wd = '01/15/2027'; S.wa = '1,500,000'; }
-  sync(); render();
-  const d = view.rd && view.rd.d;
-  for (const b of C.BASES) { const i = $('#b' + {forecast: 'F', t3: '3', t6: '6'}[b]); i.disabled = !!d && !(view.r && view.r.bases[b]); }
+  S.text = texts;
+  if (sample) { S.wd = C.SAMPLE_WHATIF.wd; S.wa = C.SAMPLE_WHATIF.wa; }
+  for (const k of KEYS) $('#t-' + k).value = S.text[k] || '';
+  $('#b' + RADIO[S.basis]).checked = true;
+  $('#wd').value = S.wd; $('#wa').value = S.wa;
+  render();
+  for (const b of C.BASES) $('#b' + RADIO[b]).disabled = !!view.r && !view.r.bases[b];
 }
 const boxes = () => Object.fromEntries(KEYS.map(k => [k, $('#t-' + k).value]));
 let fileFor = null;
@@ -866,12 +969,17 @@ document.addEventListener('click', async e => {
     else if (act === 'file') { fileFor = b.dataset.k; $('#file').click(); }
     else if (act === 'sample') load({...C.SAMPLES}, true);
     else if (act === 'template') { S.wd = S.wa = ''; load({...C.TEMPLATES}); }
-    else if (act === 'clearwhatif') { S.wd = S.wa = ''; sync(); render(); }
+    else if (act === 'clearwhatif') { S.wd = S.wa = ''; $('#wd').value = $('#wa').value = ''; render(); } // the data boxes keep any unbuilt typing
+    else if (act === 'clearsample') {
+      const t = boxes();
+      for (const p of view.st.parts) if (p === 'whatif') S.wd = S.wa = ''; else t[p] = '';
+      load(t);
+    }
     else if (act === 'copycmt') await copyText(view.cmt.join('\n\n'), b);
     else if (act === 'copydraft') await copyText(view.draft, b);
     else if (act === 'copymonths') await copyText(C.toTSV(C.monthRows(view.r)), b);
     else if (act === 'csvmonths') download('headroom-months.csv', 'text/csv', C.toCSV(C.monthRows(view.r)));
-    else if (act === 'svg') download('headroom-chart.svg', 'image/svg+xml', exportSVG());
+    else if (act === 'svg') download('headroom-chart.svg', 'image/svg+xml', C.exportSVG(view.r));
     else if (act === 'print') window.print();
   } catch (err) { flash(b, 'That did not work'); }
 });

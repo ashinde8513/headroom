@@ -37,7 +37,7 @@ Open `index.html` in a browser. It works from a double-click (`file://`), from a
 | Monthly actual cost | `month`, `cost`, optional `fee`, optional `line` | Several rows for one month are added up. A missing month counts as zero, and the page says so. |
 | Monthly forecast | `month`, `cost`, optional `fee`, optional `line` | Optional. Rows on or before the last actual month, or after the end of the period of performance, are left out with a note. |
 
-Dates are `MM/DD/YYYY` (an ISO date such as `2027-03-15` also works). Months are `MM/YYYY`, `Jan 2027`, `January 2027`, `Jan-27` or a full date. A date such as `13/01/2027` is refused as day-first. Numbers are read in US format: `$`, thousands commas, `(1,234)` negatives and `-` for zero are read, and a decimal comma such as `1,5` is refused. Header names are matched loosely (`CLIN` counts as `line`, `obligated` as `amount`). A row whose date or month cell starts with Total is left out, and the page says so.
+Dates are `MM/DD/YYYY` (an ISO date such as `2027-03-15` also works). Months are `MM/YYYY`, `Jan 2027`, `January 2027`, `Jan-27` or a full date. A date such as `13/01/2027` is refused as day-first. Numbers are read in US format: `$`, thousands commas, `(1,234)` negatives and `-` for zero are read, and a decimal comma such as `1,5` is refused. In typed comma-separated text a number with thousands commas must be in quotes, such as `"600,000"`, or written `600000`: an unquoted `600,000` splits into two cells, and the page refuses any row with more cells than its header. Cells pasted from Excel arrive tab-separated and need nothing. In a dollar cell a percent sign (`11%`) is refused, and so is a number with exactly three digits after the point (`600.000`), which may be a thousands separator. A workbook's bytes are recognised and refused with the fix. Header names are matched loosely (`CLIN` counts as `line`, `obligated` as `amount`). A row whose date or month cell starts with Total is left out, and the page says so.
 
 Every refusal names the table, the row, the column and the fix.
 
@@ -51,9 +51,12 @@ Every refusal names the table, the row, the column and the fix.
   - Limitation of Funds (`funding,incremental`): line = `notice_percent` × the amount allotted for cost at that month-end, which is the funding actions less their fee portions.
   - Limitation of Cost (`funding,full`): line = `notice_percent` × `estimated_cost`.
 - **First month met.** When the test is met at the last actual month, the page gives the month the current run of met months began. When it is not met, it gives the next month-end, under the chosen burn, at which it is met.
-- **Paragraph (d)** of Limitation of Funds: when `funded_through` is given, the date sixty days before it.
-- **What-if** adds the planned action as funding allotted for cost on its date and runs everything again. The page reports the new run-out and, for Limitation of Funds, the notice line from the later of that month and the last actual month, and the next month-end the test is met.
-- **Per line**: each line is run on its own funding and actuals, with the contract's calendar. Run-out by line under the forecast needs a forecast with a line column; otherwise pick a trailing average.
+- **Met again.** When the test was met at an earlier month-end and later fell below the line (usually because new funding raised it), the page names the first month it was met and says "met again" for the later run.
+- **Paragraph (d)** of Limitation of Funds: when `funded_through` is given, the date sixty days before it. A fully funded contract gets no such date, and the page says `funded_through` is not used under Limitation of Cost.
+- **Rounding.** Figures show whole dollars. Where the parts of a sum, rounded on their own, would not add up to the rounded total (for example $100 + $200 = $301), the parts and total show cents.
+- **Sample data.** The page opens with an invented sample. A box or the what-if counts as sample while it holds the sample exactly. When sample parts and your own data are mixed, a warning above the headline names the sample parts with a button that clears them and rebuilds, the slab says "Sample, edited", and the commentary and the draft notice start with a line naming the sample parts. "Your data" shows only when nothing holds the sample.
+- **What-if** adds the planned action as funding allotted for cost on its date and runs everything again. An action dated after the end of the period of performance changes nothing, and the page says so. A refused what-if leaves the analysis standing without it. The page reports the new run-out and, for Limitation of Funds, the notice line from the later of that month and the last actual month, and the next month-end the test is met.
+- **Per line**: each line is run on its own funding and actuals, with the contract's calendar. Run-out by line under the forecast needs a forecast with a line column; otherwise pick a trailing average. Line ids are matched exactly: `1` and `0001` are different lines, the page names lines with cost and no funding and lines with funding and no cost, and a line with no funding shows "No funding on this line" instead of a run-out.
 
 The draft notice fills in the as-of date, cost to date, the window dates and cost, the test amount, the base and the line. The contract number, contractor name, Contracting Officer, the amount of additional funds or the revised estimate, its basis and timing, and the signature are left as bracketed blanks.
 
@@ -63,7 +66,8 @@ Read at acquisition.gov on 2026-12-07.
 
 - **FAR 52.232-22, Limitation of Funds (Apr 1984)**, paragraph (c): "The Contractor shall notify the Contracting Officer in writing whenever it has reason to believe that the costs it expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of (1) the total amount so far allotted to the contract by the Government or, (2) if this is a cost-sharing contract, the amount then allotted to the contract by the Government plus the Contractor's corresponding share." Paragraph (b) contemplates that the Government will allot funds incrementally "up to the full estimated cost to the Government specified in the Schedule, exclusive of any fee." Paragraph (d) asks for notice of additional funds needed sixty days before the end of the period specified in the Schedule.
 - **FAR 52.232-20, Limitation of Cost (Apr 1984)**, paragraph (b): notice whenever "(1) The costs the Contractor expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of the estimated cost specified in the Schedule; or (2) The total cost for the performance of this contract, exclusive of any fee, will be either greater or substantially less than had been previously estimated." Paragraph (a) states the estimated cost exclusive of any fee.
-- **FAR 32.706-2** prescribes 52.232-20 for a fully funded and 52.232-22 for an incrementally funded cost-reimbursement contract. The prescriptions allow the 60-day period to vary from 30 to 90 days and the 75 percent from 75 to 85 percent, so the page accepts `notice_days` from 30 to 90 and `notice_percent` from 75 to 85 and refuses anything else.
+- **FAR 32.706-2** (a) and (b) prescribe 52.232-20 for a fully funded and 52.232-22 for an incrementally funded cost-reimbursement contract.
+- **The prescription at the head of each clause** (52.232-20 and 52.232-22, re-read on 2026-12-07) says: "The 60-day period may be varied from 30 to 90 days and the 75 percent from 75 to 85 percent." So the page accepts `notice_days` from 30 to 90 and `notice_percent` from 75 to 85 and refuses anything else. The same text adds: ""Task Order" or other appropriate designation may be substituted for "Schedule" wherever that word appears in the clause."
 
 ## Tests
 
@@ -71,7 +75,7 @@ Read at acquisition.gov on 2026-12-07.
 node --test
 ```
 
-Run it from the repository root. It needs only Node; nothing is installed. `tests/headroom.test.js` loads the calculation block out of `index.html` and checks, on hand-built fixtures with the working in the comments: the 60-day window by days, the Limitation of Funds and Limitation of Cost tests month by month, the first month met, run-out under each basis, fee in spend but not in the test, a mid-month funding action, the what-if, per-line results, varied days and percent, the paragraph (d) date, the draft notice text, every refusal with its table, row, column and fix, the warnings, the sample, and export escaping. GitHub Actions runs the same command on every push.
+Run it from the repository root. It needs only Node; nothing is installed. `tests/headroom.test.js` loads the calculation block out of `index.html` and checks, on hand-built fixtures with the working in the comments: the 60-day window by days, the Limitation of Funds and Limitation of Cost tests month by month, the first month met, run-out under each basis, fee in spend but not in the test, a mid-month funding action, the what-if, per-line results, varied days and percent, the paragraph (d) date, the draft notice text, every refusal with its table, row, column and fix, the warnings, the sample with its working, a leap-year February, a deobligation, sample data mixed with your own, unmatched line ids, an incomplete projection under Limitation of Cost, "met again", a what-if after the period, rounding that ties, SVG export with no attribute lacking a value, and text from the data shown as text in tables, the notice and the SVG. GitHub Actions runs the same command on every push.
 
 ## Limits
 
@@ -83,6 +87,8 @@ Run it from the repository root. It needs only Node; nothing is installed. `test
 - Limitation of Cost paragraph (b)(2) is shown as projected cost against the estimated cost. Whether that is "substantially less" is left to you.
 - The forecast is used as given. Months it does not cover count as zero.
 - Run-out is reported by month, not by day.
+- The test is worked at month-ends, so a test first met in the middle of a month is reported at that month's end.
+- The clause prescriptions let "Task Order" or another designation stand in for "Schedule". The page does not model task orders separately beyond the per-line view.
 - The month that holds the end of the period of performance is projected in full, even when the period ends mid-month.
 - Workbooks and semicolon-separated files are not read. Paste the cells or save the sheet as CSV.
 
