@@ -571,8 +571,11 @@ function analyze(d, o = {}) {
       const x = at(i), had = upTo(i), funded = sum(had, a => a.amount), allot = sum(had, a => a.amount - a.fee);
       cc += x.cost; cf += x.fee;
       const win = windowCost(i, N, k => at(k).cost), base = lof ? allot : f.estimated_cost, line = P * base;
+      // Months this month-end's next N days reach, inside the period, with no forecast row: its test cannot be run on the forecast.
+      const missing = [];
+      if (b === 'forecast') for (let k = i + 1; k <= popEnd && monthEnd(k - 1) < monthEnd(i) + N; k++) if (k > last && !fc.has(k)) missing.push(k);
       months.push({month: i, actual: i <= last, cost: x.cost, fee: x.fee, cumCost: cc, cumFee: cf, spend: cc + cf, funded, allot, remaining: funded - cc - cf,
-        window: win, test: cc + win, base, line, met: cc + win - line > 0.005});
+        window: win, test: cc + win, base, line, met: cc + win - line > 0.005, missing});
     }
     const out = months.find(m => m.month >= last && m.spend > 0 && m.spend - m.funded > -0.005);
     // Met now: the month-end the current run of met months began. Not met now: the next month-end it is met.
@@ -587,9 +590,7 @@ function analyze(d, o = {}) {
   const basis = avail(o.basis) ? o.basis : BASES.find(avail) || null, S = basis ? bases[basis] : run(null);
   const burn = b => !bases[b] ? null : b === 'forecast' ? (() => { const p = bases[b].months.filter(m => !m.actual && m.month <= popEnd); return p.length ? sum(p, m => m.cost + m.fee) / p.length : 0; })() : rates[b].cost + rates[b].fee;
   const fcEnd = d.forecast.length ? Math.max(...d.forecast.map(r => r.month)) : null;
-  // Months the next N days reach, inside the period, with no forecast row: the test cannot be run on the forecast.
-  const missing = [];
-  if (basis === 'forecast') for (let i = last + 1; i <= popEnd && monthEnd(i - 1) < monthEnd(last) + N; i++) if (!fc.has(i)) missing.push(i);
+  const missing = S.months.find(m => m.month === last).missing;
   return {facts: f, cents: !!d.cents, missing, lof, P, N, last, first, end, popEnd, basis, bases, rates, burn: Object.fromEntries(BASES.map(b => [b, burn(b)])),
     months: S.months, now: S.months.find(m => m.month === last), runOut: basis ? S.runOut : null, crossing: S.crossing, firstMet: S.firstMet, eac: S.eac, fcEnd,
     // A projection that stops before the period ends cannot give a total to set against the estimated cost.
@@ -625,12 +626,17 @@ function byLine(d, basis) {
 const money = v => v == null ? '–' : `${Math.round(v) < 0 ? MINUS : ''}$${Math.abs(Math.round(v)).toLocaleString('en-US')}`;
 const cents = v => v == null ? '–' : `${v < -0.004 ? MINUS : ''}$${Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 // One format for a whole analysis: cents when any input amount has cents, whole dollars otherwise.
-const fmt = r => r && r.cents ? cents : money;
 const shownAs = r => v => r && r.cents ? Math.round(v * 100) / 100 : Math.round(v);
+// Every figure is rounded by shownAs before it is formatted, so formatting never rounds a second, different way.
+const fmt = r => r && r.cents ? v => v == null ? cents(v) : cents(shownAs(r)(v)) : money;
 // A month's figures as shown. Each figure is rounded once; every sum or difference is worked from the rounded parts,
 // so the page never shows parts that do not add to their total.
+// Running totals are summed from the monthly figures as shown, so a column of months adds to the cumulative beside it.
+const runs = new WeakMap();
 function shown(r, m = r.now) {
-  const q = shownAs(r), cost = q(m.cumCost), fee = q(m.cumFee), spend = q(cost + fee), funded = q(m.funded), test = q(m.test), line = q(m.line);
+  const q = shownAs(r);
+  if (!runs.has(r)) { let c = 0, e = 0; runs.set(r, new Map(r.months.map(x => { c = q(c + q(x.cost)); e = q(e + q(x.fee)); return [x.month, [c, e]]; }))); }
+  const [cost, fee] = runs.get(r).get(m.month) || [q(m.cumCost), q(m.cumFee)], spend = q(cost + fee), funded = q(m.funded), test = q(m.test), line = q(m.line);
   return {cost, fee, spend, funded, remaining: q(funded - spend), test, window: q(test - cost), line, base: q(m.base), gap: q(test - line)};
 }
 const pct = v => v == null ? 'n/a' : `${(v * 100).toFixed(1)}%`;
@@ -699,15 +705,18 @@ function whatIfText(r, w) {
   const money = fmt(r), amt = (r.cents || hasCents(w.amount) ? cents : money)(w.amount);
   if (w.after) return `The planned action of ${amt} is dated ${dateLabel(w.day)}, after the end of the period of performance on ${dateLabel(r.facts.pop_end.day)}, so it changes nothing here.`;
   const a = runOutText(r), b = runOutText(w.r), from = Math.max(w.month, r.last), M = w.r.months.find(m => m.month === from);
-  const nx = w.r.months.find(m => m.month >= from && m.met);
-  return `Adding ${amt} on ${dateLabel(w.day)} changes “${a}” to “${b}” under ${BASIS[r.basis]}.${r.lof ? ` From ${monthLabel(from)} the notice line is ${money(M.line)}, and the test is ${nx ? `next met at ${monthLabel(nx.month)}` : `not met through ${monthLabel(w.r.end)}`}.` : ''}`;
+  const nx = w.r.months.find(m => m.month >= from && m.met), gap = M.missing.length ? M.missing : w.r.missing;
+  const test = gap.length ? `the test cannot be run until the forecast covers ${monthList(gap)}` : `the test is ${nx ? `next met at ${monthLabel(nx.month)}` : `not met through ${monthLabel(w.r.end)}`}`;
+  return `Adding ${amt} on ${dateLabel(w.day)} changes “${a}” to “${b}” under ${BASIS[r.basis]}.${r.lof ? ` From ${monthLabel(from)} the notice line is ${money(M.line)}, and ${test}.` : ''}`;
 }
 
 // The draft states the numbers. Everything that needs a person's judgment is a bracketed blank.
 function draftNotice(r, note) {
   const n = r.now, f = r.facts, pc = +(r.P * 100).toFixed(2), who = f.contract ? ` (${f.contract})` : '', k = noticeCalc(r);
   const head = `${note ? `${note}\n\n` : ''}[Date]\n\nTo: [Contracting Officer name], Contracting Officer\nSubject: Notice under ${clause(r)}, contract [contract number]${who}\n\n`;
-  const nums = `as of ${dateLabel(monthEnd(r.last))}, costs incurred under the contract total ${k.cost}. Costs expected in the next ${r.N} days, ${dateLabel(r.winStart)} through ${dateLabel(r.winEnd)}, are estimated at ${k.window}. Together they come to ${k.test}, which is ${pct(n.base ? n.test / n.base : null)} of ${k.against}; ${pc} percent of that is ${k.line}.`;
+  const gap = r.missing.length, them = gap > 1 ? 'those months' : 'that month';
+  const nums = gap ? `as of ${dateLabel(monthEnd(r.last))}, the notice test cannot be run: the forecast has no figure for ${monthList(r.missing)}, which the next ${r.N} days, ${dateLabel(r.winStart)} through ${dateLabel(r.winEnd)}, need. No test amount is stated here. The test cannot be run until the forecast covers ${them}.`
+    : `as of ${dateLabel(monthEnd(r.last))}, costs incurred under the contract total ${k.cost}. Costs expected in the next ${r.N} days, ${dateLabel(r.winStart)} through ${dateLabel(r.winEnd)}, are estimated at ${k.window}. Together they come to ${k.test}, which is ${pct(n.base ? n.test / n.base : null)} of ${k.against}; ${pc} percent of that is ${k.line}.`;
   const body = r.lof
     ? `Under paragraph (c) of the Limitation of Funds clause, [contractor name] notifies the Contracting Officer that, ${nums}\n\nThe estimated amount of additional funds required to continue performance for the period specified in the Schedule is $[amount]. [Basis of the estimate.] [When the funds will be required.]`
     : `Under paragraph (b) of the Limitation of Cost clause, [contractor name] notifies the Contracting Officer that, ${nums}\n\nUnder paragraph (c), the revised estimate of the total cost of performing this contract is $[amount]. [Basis of the revised estimate.]`;
@@ -724,7 +733,8 @@ function table(cols, rows) {
 function monthsHTML(r) {
   const cols = [{h: 'Month'}, {h: 'Source', l: 1}, {h: 'Cost'}, {h: 'Fee'}, {h: 'Cumulative spend'}, {h: 'Funded'}, {h: 'Remaining'}, {h: `Cost to date + next ${r.N} days`}, {h: 'Notice line'}, {h: 'Test', l: 1, html: 1}];
   const money = fmt(r);
-  return table(cols, r.months.map(m => { const s = shown(r, m); return {cls: m.actual ? '' : 'proj', c: [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', money(m.cost), money(m.fee), money(s.spend), money(s.funded), money(s.remaining), money(s.test), money(s.line), m.met ? mark('r', '!', 'Met') : mark('n', '–', 'Not met')]}; }));
+  return table(cols, r.months.map(m => { const s = shown(r, m); return {cls: m.actual ? '' : 'proj', c: [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', money(m.cost), money(m.fee), money(s.spend), money(s.funded), money(s.remaining), m.missing.length ? '–' : money(s.test), money(s.line),
+    m.missing.length ? mark('n', '?', `Cannot be run: no forecast for ${monthList(m.missing)}`) : m.met ? mark('r', '!', 'Met') : mark('n', '–', 'Not met')]}; }));
 }
 function linesHTML(L, r, d) {
   const hasSpend = L.some(l => l.spent != null), fc = r.basis === 'forecast' && !d.has.forecastLines;
@@ -775,7 +785,7 @@ const safeCell = v => {
 const toTSV = rows => rows.map(r => r.map(safeCell).join('\t')).join('\n');
 const toCSV = rows => rows.map(r => r.map(v => { const s = safeCell(v); return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\n');
 const monthRows = (r, note) => [...(note ? [[note]] : []), ['Month', 'Source', 'Cost', 'Fee', 'Cumulative cost', 'Cumulative spend', 'Funded', 'Remaining', `Cost to date + next ${r.N} days`, 'Notice line', 'Test met'],
-  ...r.months.map(m => [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', m.cost, m.fee, m.cumCost, m.spend, m.funded, m.remaining, m.test, m.line, m.met ? 'Yes' : 'No'])];
+  ...r.months.map(m => { const s = shown(r, m), q = shownAs(r), x = m.missing.length; return [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', q(m.cost), q(m.fee), s.cost, s.spend, s.funded, s.remaining, x ? '' : s.test, s.line, x ? `Cannot be run: no forecast for ${monthList(m.missing)}` : m.met ? 'Yes' : 'No']; })];
 
 // ---------- samples: invented contract, invented numbers ----------
 const SAMPLES = {

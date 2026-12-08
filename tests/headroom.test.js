@@ -584,6 +584,19 @@ test('R2 L2: the verdict gives no figure when the forecast lacks a month the tes
   assert.equal(C.verdict(late), 'The test cannot be run: the forecast has no figure for Apr 2027, which the next 60 days need. Add that month to the forecast, or pick a trailing average in Settings.');
   assert.deepEqual(C.noticeState(late), {met: false, blocked: true, text: 'Notice test cannot be run: no forecast for Apr 2027'});
   assert.ok(C.commentary(late).includes(`For FAR 52.232-22, Limitation of Funds, the test cannot be run: the forecast has no figure for Apr 2027, which the next 60 days need. Add that month to the forecast, or pick a trailing average in Settings.`));
+  // The draft follows the verdict: no test amount, the month named, and when the test can run.
+  const dr = C.draftNotice(late);
+  assert.ok(dr.includes('as of 03/31/2027, the notice test cannot be run: the forecast has no figure for Apr 2027, which the next 60 days, 04/01/2027 through 05/30/2027, need. No test amount is stated here. The test cannot be run until the forecast covers that month.'));
+  assert.ok(!/Together they come to|percent of that is/.test(dr));
+  // The month table, the copied table and the CSV: Mar 2027 (row 3) has no test amount and says why; Apr 2027 needs May and Jun, which exist.
+  const rows = C.monthRows(late), mar = rows.find(x => x[0] === 'Mar 2027'), apr = rows.find(x => x[0] === 'Apr 2027');
+  assert.deepEqual([mar[8], mar[10]], ['', 'Cannot be run: no forecast for Apr 2027']);
+  assert.equal(typeof apr[8], 'number');
+  assert.ok(C.toTSV(rows).includes('Cannot be run: no forecast for Apr 2027'));
+  assert.ok(C.monthsHTML(late).includes('Cannot be run: no forecast for Apr 2027'));
+  // The what-if text says the same rather than a month the test is next met.
+  const wl = C.whatIf(load({...REPRO, forecast: 'month,cost\n05/2027,100000\n06/2027,100000\n'}).d, late, C.readWhatIf('03/15/2027', '100000').extra);
+  assert.match(C.whatIfText(late, wl), /and the test cannot be run until the forecast covers Apr 2027\.$/);
   // A hole: 90 days from 03/31 is Apr (30) + May (31) + 29 of Jun's 30, so Apr, May and Jun are needed; May has no row.
   const hole = C.analyze(load({...REPRO, facts: REPRO.facts + 'notice_days,90\n', forecast: 'month,cost\n04/2027,1\n06/2027,1\n07/2027,1\n'}).d, {basis: 'forecast'});
   assert.deepEqual(hole.missing.map(label), ['May 2027']);
@@ -624,6 +637,26 @@ function ties(t, what) {
     if (eac) assert.equal(cents$(eac[2]), Math.abs(cents$(eac[1]) - cents$(eac[4])), `${at}: estimate gap`);
     const nt = cm.find(p => p.includes('cost to date plus the next'));
     if (nt) { const m = nt.match(new RegExp(`days of cost is ${$},.* line of ${$}\\.`)); assert.equal(m[1], k.test); assert.equal(m[2], k.line); }
+    // Month table and its CSV: every running total equals the sum of the monthly figures shown above it,
+    // and remaining = funded − cumulative spend, row by row.
+    const html = [...C.monthsHTML(r).split('<tbody>')[1].matchAll(/<tr[^>]*>(.*?)<\/tr>/g)].map(x => [...x[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(c => c[1]));
+    const csv = C.toCSV(C.monthRows(r)).split('\n').slice(1).map(l => l.split(','));
+    assert.equal(html.length, r.months.length); assert.equal(csv.length, r.months.length);
+    let hs = 0, cc = 0, cs = 0;
+    html.forEach((c, i) => {
+      hs += cents$(c[2]) + cents$(c[3]);
+      assert.deepEqual([cents$(c[4]), cents$(c[6])], [hs, cents$(c[5]) - hs], `${at}: month table row ${i}`);
+      const v = csv[i].slice(2, 8).map(x => Math.round(parseFloat(x) * 100));
+      cc += v[0]; cs += v[0] + v[1];
+      assert.deepEqual([v[2], v[3], v[5]], [cc, cs, v[4] - cs], `${at}: CSV row ${i}`);
+      assert.equal(v[3], cents$(c[4]), `${at}: CSV and page agree on row ${i}`);
+      if (r.months[i].missing.length) assert.deepEqual([c[7], csv[i][8]], ['–', ''], `${at}: no test amount where the test cannot be run`);
+    });
+    if (r.missing.length) {
+      assert.ok(dr.includes(`the forecast has no figure for ${C.joinAnd(r.missing.slice(0, 6).map(C.monthLabel))}`) && dr.includes('The test cannot be run until the forecast covers'), `${at}: draft names the months`);
+      assert.ok(!dr.includes('Together they come to') && !dr.includes(k.test), `${at}: draft states no test amount`);
+      continue;
+    }
     // Draft: total C, window W, together T: C + W = T.
     const d = dr.match(new RegExp(`total ${$}\\. .* estimated at ${$}\\. Together they come to ${$},.* is ${$}\\.`));
     assert.ok(d, `${at}: draft`);
@@ -655,7 +688,10 @@ test('R2 M2: every stated sum and difference ties, on 20 review scenarios and 25
   // 4: cost 17,706.60 + 83,553.91 + 62,307.11 + 31,100.31 = 194,667.93; fee 4,499.67 + 1,715.86 + 5,763.48 + 4,853.53 = 16,832.54; spent 211,500.47.
   const t4 = C.tiles(C.analyze(C.readAll(fx[4]).d, {basis: 'forecast'}));
   assert.deepEqual([t4.cost, t4.fee, t4.spent], ['$194,667.93', '$16,832.54', '$211,500.47']);
-  let n = 0;
+  let n = 0, w = 0;
   for (let seed = 1; seed <= 250; seed++) { const t = centsScenario(seed); if (C.readAll(t).errors.length) continue; ties(t, `seed ${seed}`); n++; }
   assert.ok(n >= 200, `only ${n} random scenarios read cleanly`);
+  // The same scenarios in whole dollars: trailing averages still give fractional months, so the month table must still tie.
+  for (let seed = 1; seed <= 60; seed++) { const t = Object.fromEntries(Object.entries(centsScenario(seed)).map(([k, v]) => [k, v.replace(/(\d)\.\d\d\b/g, '$1')])); if (C.readAll(t).errors.length) continue; ties(t, `whole seed ${seed}`); w++; }
+  assert.ok(w >= 40, `only ${w} whole-dollar scenarios read cleanly`);
 });
