@@ -568,6 +568,31 @@ test('R2 M1 and R3 item 3: a box is the sample only when the whole box equals it
   assert.equal(C.sampleState(C.SAMPLES, '02/01/2027', '250000').mode, 'mixed');
 });
 
+test('Exports are tables: header on line 1, every row as wide as the header, the note in a last Data note column', () => {
+  // A CSV reader that honours quotes, so a note with commas stays one cell.
+  const parse = t => t.split('\n').map(l => { const out = []; let cur = '', q = false;
+    for (let i = 0; i < l.length; i++) { const ch = l[i];
+      if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+      else if (ch === '"') q = true; else if (ch === ',') { out.push(cur); cur = ''; } else cur += ch; }
+    out.push(cur); return out; });
+  const cases = [
+    ['sample', C.SAMPLES, 'Invented sample, not real figures'],
+    ['mixed', {...R2, forecast: C.TEMPLATES.forecast}, 'Includes invented sample data: Forecast. Not real figures. Some rows equal rows of the invented sample: Contract facts, 2 of 5 rows. Check that they are your figures.'],
+    ['own', {...R2, facts: R2F.replace('1000000', '1200000').replace('70000', '84000')}, '']];
+  for (const [name, texts, want] of cases) {
+    const st = C.sampleState(texts, '', ''), note = C.sampleNote(st, true);
+    assert.equal(note, want, name);
+    const r = C.analyze(C.readAll(texts).d, {basis: name === 'own' ? 't3' : 'forecast'}), rows = C.monthRows(r, note);
+    for (const [kind, table] of [['csv', parse(C.toCSV(rows))], ['tsv', C.toTSV(rows).split('\n').map(l => l.split('\t'))]]) {
+      assert.equal(table[0][0], 'Month', `${name} ${kind}: the header is line 1`);
+      assert.ok(table.every(x => x.length === table[0].length), `${name} ${kind}: every row as wide as the header`);
+      assert.equal(table.length, r.months.length + 1, `${name} ${kind}: one row per month`);
+      if (want) { assert.equal(table[0].at(-1), 'Data note'); assert.ok(table.slice(1).every(x => x.at(-1) === want), `${name} ${kind}: note on every row`); }
+      else assert.equal(table[0].at(-1), 'Test met', `${name} ${kind}: no Data note column`);
+    }
+  }
+});
+
 test('R2 L1: every export carries the sample note in the mixed state', () => {
   const own = {...R2, forecast: C.TEMPLATES.forecast}, st = C.sampleState(own, '', ''), note = C.sampleNote(st);
   // R2F's estimated_cost 1000000 and fee 70000 equal the template's rows, so 2 of its 5 facts rows are counted too.
@@ -575,13 +600,13 @@ test('R2 L1: every export carries the sample note in the mixed state', () => {
   // The user's box with rows equal to the sample's carries its note into the exports too.
   const m = C.sampleNote(C.sampleState({...R2, forecast: C.TEMPLATES.forecast.replace('05/2027,0001,90000', '05/2027,0001,91000')}, '', ''));
   assert.equal(m, 'Some rows equal rows of the invented sample: Contract facts, 2 of 5 rows and Forecast, 1 of 2 rows. Check that they are your figures.');
-  assert.equal(C.toCSV(C.monthRows(C.analyze(C.readAll(R2).d, {basis: 't3'}), m)).split('\n')[0], C.toCSV([[m]]), 'a note with commas is one quoted cell');
+  assert.ok(C.toCSV(C.monthRows(C.analyze(C.readAll(R2).d, {basis: 't3'}), m)).split('\n')[1].endsWith(',' + C.toCSV([[m]])), 'a note with commas is one quoted cell');
   const r = C.analyze(C.readAll(own).d, {basis: 'forecast'});
-  assert.equal(C.toCSV(C.monthRows(r, note)).split('\n')[0], C.toCSV([[note]]));
-  assert.equal(C.toTSV(C.monthRows(r, note)).split('\n')[0], note);
+  assert.ok(C.toCSV(C.monthRows(r, note)).split('\n')[1].endsWith(',' + C.toCSV([[note]])));
+  assert.ok(C.toTSV(C.monthRows(r, note)).split('\n')[1].endsWith('\t' + note));
   const svg = C.exportSVG(r, note);
   assert.ok(svg.includes(`>${note}</text>`)); assert.equal(wellFormed(svg), null);
-  assert.equal(C.monthRows(r, '')[0][0], 'Month', 'no note row for the user\'s own data');
+  assert.equal(C.monthRows(r, '')[0].at(-1), 'Test met', 'no Data note column for the user\'s own data');
   assert.ok(!C.exportSVG(r, '').includes('invented'));
 });
 

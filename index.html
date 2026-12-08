@@ -624,7 +624,8 @@ function sampleState(texts, wd, wa) {
     lines: [...boxes.map(b => `${b.name} is the invented sample`), ...(wiSample ? ['The what-if is the sample’s'] : [])],
     names: [...boxes.map(b => b.name), ...(wiSample ? [PART.whatif] : [])]};
 }
-const sampleNote = st => [st.mode === 'sample' ? 'Sample data, invented. Not real figures.' : st.mode === 'mixed' ? `Includes invented sample data: ${joinAnd(st.names)}. Not real figures.` : '',
+// csv: the short wording for the Data note column of an export.
+const sampleNote = (st, csv) => [st.mode === 'sample' ? (csv ? 'Invented sample, not real figures' : 'Sample data, invented. Not real figures.') : st.mode === 'mixed' ? `Includes invented sample data: ${joinAnd(st.names)}. Not real figures.` : '',
   st.matches.length ? `Some rows equal rows of the invented sample: ${joinAnd(st.matches.map(m => `${m.name}, ${m.n} of ${m.of} row${m.of === 1 ? '' : 's'}`))}. Check that they are your figures.` : ''].filter(Boolean).join(' ');
 // Empty each box that is the invented sample, and a sample what-if. The user's boxes are never touched.
 function clearSample(texts, wd, wa) {
@@ -876,8 +877,9 @@ const safeCell = v => {
 };
 const toTSV = rows => rows.map(r => r.map(safeCell).join('\t')).join('\n');
 const toCSV = rows => rows.map(r => r.map(v => { const s = safeCell(v); return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\n');
-const monthRows = (r, note) => [...(note ? [[note]] : []), ['Month', 'Source', 'Cost', 'Fee', 'Cumulative cost', 'Cumulative spend', 'Funded', 'Remaining', `Cost to date + next ${r.N} days`, 'Notice line', 'Test met'],
-  ...r.months.map(m => { const s = shown(r, m), q = shownAs(r), x = m.missing.length; return [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', q(m.cost), q(m.fee), s.cost, s.spend, s.funded, s.remaining, x ? '' : s.test, s.line, x ? `Cannot be run: no forecast for ${monthList(m.missing)}` : m.met ? 'Yes' : 'No']; })];
+// The header is line 1 and every row has its width: a note goes in a last Data note column on every row, never on a line of its own.
+const monthRows = (r, note) => [['Month', 'Source', 'Cost', 'Fee', 'Cumulative cost', 'Cumulative spend', 'Funded', 'Remaining', `Cost to date + next ${r.N} days`, 'Notice line', 'Test met'],
+  ...r.months.map(m => { const s = shown(r, m), q = shownAs(r), x = m.missing.length; return [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', q(m.cost), q(m.fee), s.cost, s.spend, s.funded, s.remaining, x ? '' : s.test, s.line, x ? `Cannot be run: no forecast for ${monthList(m.missing)}` : m.met ? 'Yes' : 'No']; })].map((row, i) => note ? [...row, i ? note : 'Data note'] : row);
 
 // ---------- samples: invented contract, invented numbers ----------
 const SAMPLES = {
@@ -1185,8 +1187,8 @@ document.addEventListener('click', async e => {
     }
     else if (act === 'copycmt') await copyText(view.cmt.join('\n\n'), b);
     else if (act === 'copydraft') await copyText(view.draft, b);
-    else if (act === 'copymonths') await copyText(C.toTSV(C.monthRows(view.r, view.note)), b);
-    else if (act === 'csvmonths') download('headroom-months.csv', 'text/csv', C.toCSV(C.monthRows(view.r, view.note)));
+    else if (act === 'copymonths') await copyText(C.toTSV(C.monthRows(view.r, C.sampleNote(view.st, true))), b);
+    else if (act === 'csvmonths') download('headroom-months.csv', 'text/csv', C.toCSV(C.monthRows(view.r, C.sampleNote(view.st, true))));
     else if (act === 'svg') download('headroom-chart.svg', 'image/svg+xml', C.exportSVG(view.r, view.note));
     else if (act === 'print') window.print();
   } catch (err) { flash(b, 'That did not work'); }
