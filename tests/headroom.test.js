@@ -227,7 +227,8 @@ test('warnings: overlapping or late forecast rows, gaps, totals and fee without 
     actuals: 'month,cost\n01/2027,90\n03/2027,110\nTotal,200\n', forecast: 'month,cost\n03/2027,999\n04/2027,100\n01/2028,100\n'});
   assert.deepEqual(rd.errors, []);
   const w = rd.warnings.map(x => x.msg).join(' | ');
-  assert.match(w, /“Total” looks like a total/);
+  // Total = 90 + 110 = 200, the other rows, so it is left out with a note.
+  assert.match(w, /“Total” on row 4 equals the sum of the other rows, \$200, so it was left out\./);
   assert.match(w, /1 forecast row fall on or before Mar 2027/);
   assert.match(w, /1 forecast row fall after the end of the period/);
   assert.match(w, /The forecast ends at Apr 2027/);
@@ -298,7 +299,7 @@ test('H1: an unquoted thousands comma refuses the row in every table', () => {
   assert.match(html, /must be in quotes, such as "600,000"/, 'the page hint says typed commas need quotes');
 });
 
-test('H2: sample rows are named whenever they mix with the user\'s data', () => {
+test('H2: sample boxes are named whenever they mix with the user\'s data', () => {
   const W = C.SAMPLE_WHATIF, S = C.SAMPLES;
   assert.equal(C.sampleState(S, W.wd, W.wa).mode, 'sample');
   assert.equal(C.sampleState({...S, forecast: ''}, '', '').mode, 'sample', 'clearing an optional part keeps it a sample');
@@ -306,17 +307,17 @@ test('H2: sample rows are named whenever they mix with the user\'s data', () => 
   const texts = {facts: 'field,value\ncontract,Invented B\nestimated_cost,2000000\nfee,0\npop_end,09/30/2027\nfunding,incremental\n',
     funding: 'date,amount\n10/01/2026,1200000\n', actuals: 'month,cost\n10/2026,100000\n11/2026,120000\n', forecast: S.forecast};
   const st = C.sampleState(texts, W.wd, W.wa), note = C.sampleNote(st);
-  assert.deepEqual([st.mode, st.boxes.map(b => [b.k, b.n, b.of]), st.whatif], ['mixed', [['forecast', 20, 20]], true]);
-  assert.equal(note, 'Includes invented sample data: Forecast (20 of 20 rows) and the what-if. Not real figures.');
+  assert.deepEqual([st.mode, st.boxes.map(b => b.k), st.whatif, st.matches], ['mixed', ['forecast'], true, []]);
+  assert.equal(note, 'Includes invented sample data: Forecast and the what-if. Not real figures.');
   const rd = C.readAll(texts), r = C.analyze(rd.d, {basis: 'forecast'}), w = C.whatIf(rd.d, r, C.readWhatIf(W.wd, W.wa).extra);
   assert.equal(C.commentary(r, w, note)[0], note, 'the commentary starts with the note');
   assert.ok(C.draftNotice(r, note).startsWith(`${note}\n\n[Date]`), 'the draft notice starts with the note');
   assert.equal(C.sampleState({...texts, forecast: ''}, '', '').mode, 'own');
   assert.equal(C.sampleNote(C.sampleState({...texts, forecast: ''}, '', '')), '');
-  // Exploring the sample: one number edited still builds. Oct 2025 line 0001 cost 210,000 → 211,000, so cost to date 5,362,000 + 1,000.
-  // Rows: facts 9, funding 6, actuals 14 months × 2 lines = 28 (27 still the sample's), forecast 10 × 2 = 20.
+  // Exploring the sample: one actual edited, Oct 2025 line 0001 cost 210,000 to 211,000, so cost to date 5,362,000 + 1,000.
+  // The actuals box is now the user's (27 of its 28 rows still equal the sample); the other three boxes are still the sample.
   const edited = {...S, actuals: S.actuals.replace('10/2025,0001,210000', '10/2025,0001,211000')}, es = C.sampleState(edited, W.wd, W.wa);
-  assert.deepEqual([es.mode, es.boxes.map(b => [b.k, b.n, b.of])], ['mixed', [['facts', 9, 9], ['funding', 6, 6], ['actuals', 27, 28], ['forecast', 20, 20]]]);
+  assert.deepEqual([es.mode, es.boxes.map(b => b.k), es.matches], ['mixed', ['facts', 'funding', 'forecast'], [{k: 'actuals', name: 'Actual cost', n: 27, of: 28}]]);
   near(C.analyze(C.readAll(edited).d, {basis: 'forecast'}).now.cumCost, 5363000);
 });
 
@@ -497,15 +498,16 @@ test('R2 H1: a row that reads two ways is refused in every table, with both read
     [{funding: 'date,amount,fee\n01/04/2027,600,000\n'}, 'Funding actions', 'Row 2 reads two ways: amount 600 and fee 000, or amount 600,000.'],
     [{actuals: 'month,line,cost,fee\n01/2027,0001,90,000\n02/2027,0001,100000\n03/2027,0001,110000\n'}, 'Actual cost', 'Row 2 reads two ways: cost 90 and fee 000, or cost 90,000.'],
     // A run of three groups: 1 then 090 then 000 is cost 1, fee 90 and line 000 as typed, or cost 1,090,000.
-    [{actuals: 'month,cost,fee,line\n01/2027,1,090,000\n02/2027,100000,0,0001\n03/2027,110000,0,0001\n'}, 'Actual cost', 'Row 2 reads two ways: cost 1, fee 090 and line 000, or cost 1,090,000.'],
+    [{actuals: 'month,cost,fee,line\n01/2027,1,090,000\n02/2027,100000,0,0001\n03/2027,110000,0,0001\n'}, 'Actual cost', 'Row 2 reads two ways: cost 1, fee 090 and line 000, or cost 1,090,000.',
+      'If 000 is a line id, put it in quotes, as "000", or paste the cells from Excel, which arrive tab-separated. If 1,090,000 is one amount, write 1090000.'],
     [{forecast: 'month,cost,fee\n04/2027,100,000\n'}, 'Forecast', 'Row 2 reads two ways: cost 100 and fee 000, or cost 100,000.'],
     // A negative in brackets: (90 then 000) joins to (90,000), minus 90,000.
     [{actuals: 'month,line,cost,fee\n01/2027,0001,(90,000)\n02/2027,0001,100000\n03/2027,0001,110000\n'}, 'Actual cost', 'Row 2 reads two ways: cost (90 and fee 000), or cost (90,000).'],
   ];
-  for (const [t, table, msg] of cases) {
+  for (const [t, table, msg, fix = TWO_WAY] of cases) {
     const e = r2err(t);
     assert.equal(e.length, 1, JSON.stringify(e));
-    assert.deepEqual([e[0].table, e[0].row, e[0].msg, e[0].fix], [table, 2, msg, TWO_WAY]);
+    assert.deepEqual([e[0].table, e[0].row, e[0].msg, e[0].fix], [table, 2, msg, fix]);
   }
   // Repro r2-01 in full: all three actual rows are refused, not just the first.
   assert.deepEqual(r2err({actuals: 'month,line,cost,fee\n01/2027,0001,90,000\n02/2027,0001,100,000\n03/2027,0001,110,000\n'}).map(e => e.row), [2, 3, 4]);
@@ -524,52 +526,58 @@ test('R2 H1: a row that reads two ways is refused in every table, with both read
   assert.equal(r2err({facts: R2F.replace('fee,70000', 'fee,70,000')})[0].fix, QUOTES);
 });
 
-test('R2 L3: the fix fits the mistake for three decimals and for commas in names or notes', () => {
-  // 0.125: a lone 0 cannot be a thousands group, so only the two-decimal rule applies.
-  assert.deepEqual(C.readMoney('0.125'), {msg: '“0.125” has 3 digits after the point.', fix: 'Amounts take at most two digits after the point, such as 0.13.'});
-  assert.equal(C.readMoney('12.3456').fix, 'Amounts take at most two digits after the point, such as 12.35.');
+test('R2 L3: the fix fits the mistake for commas in names or notes', () => {
   const NOTE = 'A comma inside a name or note splits the cell. Put that cell in quotes, such as "rework, phase 2", or paste the cells straight from Excel.';
   assert.equal(r2err({facts: R2F.replace('Invented E', 'Plover, phase 2')})[0].fix, NOTE);
   assert.equal(r2err({actuals: 'month,cost,note\n01/2027,90000,rush, overtime\n02/2027,100000,\n03/2027,110000,\n'})[0].fix, NOTE);
   assert.equal(r2err({funding: 'date,amount\n01/04/2027,600,000\n'})[0].fix, QUOTES, 'extra cells that are thousands groups keep the number advice');
 });
 
-test('R2 M1: sample rows are decided row by row', () => {
+test('R2 M1 and R3 item 3: a box is the sample only when the whole box equals it by value', () => {
   // Repro r2-02: own facts, funding and actuals; the forecast box holds the sample forecast (a) with a blank line after the header,
   // (b) with 420000 changed to 420001, or (c) the template forecast. The what-if is the sample's.
   const own = {facts: 'field,value\ncontract,Invented B\nestimated_cost,2000000\nfee,0\npop_end,09/30/2027\nfunding,incremental\n', funding: 'date,amount\n10/01/2026,1200000\n', actuals: 'month,cost\n10/2026,100000\n11/2026,120000\n'};
   const S = C.SAMPLES.forecast, W = C.SAMPLE_WHATIF;
-  // The sample forecast: 10 months × 2 lines = 20 rows. (b) changes one of them. The template forecast has 2 rows.
-  const cases = [[S.replace('\n', '\n\n'), 20, 20, ''], [S.replace('420000', '420001'), 19, 20, 'month,line,cost,fee\n12/2026,0001,420001,29400\n'], [C.TEMPLATES.forecast, 2, 2, '']];
-  for (const [forecast, n, of, left] of cases) {
+  // (a) and (c) are the whole sample or template forecast: Clear empties the box. (b) is the user's: 19 of its 20 rows equal sample rows,
+  // which the note says, and Clear leaves the box exactly as typed.
+  for (const [forecast, sample, n] of [[S.replace('\n', '\n\n'), true, 0], [S.replace('420000', '420001'), false, 19], [C.TEMPLATES.forecast, true, 0]]) {
     const t = {...own, forecast}, st = C.sampleState(t, W.wd, W.wa);
-    // Own facts name their own contract, so pop_end,09/30/2027 and funding,incremental are not invented though the sample has the same rows.
-    assert.deepEqual([st.mode, st.boxes.map(b => [b.k, b.n, b.of]), st.whatif], ['mixed', [['forecast', n, of]], true]);
-    assert.deepEqual(st.lines, [`Forecast: ${n} of ${of} rows are invented sample rows`, 'The what-if is the sample’s']);
-    assert.match(C.sampleNote(st), /^Includes invented sample data: Forecast \(/);
+    assert.deepEqual([st.mode, st.boxes.map(b => b.k), st.whatif, st.matches.map(m => [m.k, m.n, m.of])], ['mixed', sample ? ['forecast'] : [], true, sample ? [] : [['forecast', n, 20]]]);
     const c = C.clearSample(t, W.wd, W.wa), after = C.sampleState(c.texts, c.wd, c.wa);
-    assert.deepEqual([after.mode, after.boxes, c.wd, c.wa], ['own', [], '', '']);
-    assert.deepEqual([c.texts.facts, c.texts.funding, c.texts.actuals, c.texts.forecast], [own.facts, own.funding, own.actuals, left], 'only the invented rows are gone');
-    assert.equal(C.sampleNote(after), '');
+    assert.deepEqual([c.texts.facts, c.texts.funding, c.texts.actuals, c.texts.forecast, c.wd, c.wa], [own.facts, own.funding, own.actuals, sample ? '' : forecast, '', '']);
+    assert.equal(after.mode, 'own');
+    if (!sample) assert.equal(C.sampleNote(after), 'Some rows equal rows of the invented sample: Forecast, 19 of 20 rows. Check that they are your figures.');
   }
-  // Header spelling and row order do not matter.
+  // By value: header spelling, row order, unquoted amounts and 10/1/2025 for 10/01/2025 still equal the sample.
   const flipped = 'Month,Line,Cost,Fee\n' + S.trim().split('\n').slice(1).reverse().join('\n') + '\n';
-  assert.deepEqual(C.sampleState({...own, forecast: flipped}, '', '').boxes.map(b => [b.n, b.of]), [[20, 20]]);
-  // Sample facts with the contract row removed: only estimated_cost, fee and total_value can still be invented (3 of 8 rows).
-  const noName = C.SAMPLES.facts.replace('contract,Dunlin-2 ground segment\n', '');
-  assert.deepEqual(C.sampleState({...C.SAMPLES, facts: noName}, W.wd, W.wa).boxes[0], {k: 'facts', name: 'Contract facts', n: 3, of: 8});
-  // A user's own what-if makes the full sample mixed; a cleared one leaves it a sample.
+  assert.deepEqual(C.sampleState({...own, forecast: flipped}, '', '').boxes.map(b => b.k), ['forecast']);
+  // Repro r3-03: the six sample funding rows, amounts unquoted and dates as 10/1/2025, under the user's own facts.
+  const r3 = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'r3-sample.json'), 'utf8'));
+  const s3 = C.sampleState(r3.reformatted, '', '');
+  assert.deepEqual([s3.mode, s3.boxes.map(b => b.k)], ['mixed', ['funding']]);
+  assert.equal(C.clearSample(r3.reformatted, '', '').texts.funding, '');
+  // Repro r3-02 A: own facts with estimated_cost 1000000 and fee 70000, equal to the template's rows. The box is the user's:
+  // a note counts 2 of its 4 rows, and Clear keeps them, so estimated_cost is never lost.
+  const sa = C.sampleState(r3.A, '', '');
+  assert.deepEqual([sa.mode, sa.boxes, sa.matches], ['own', [], [{k: 'facts', name: 'Contract facts', n: 2, of: 4}]]);
+  assert.equal(C.clearSample(r3.A, '', '').texts.facts, r3.A.facts);
+  assert.deepEqual(C.readAll(C.clearSample(r3.A, '', '').texts).errors, []);
+  // r3-02 B: the sample facts with only the contract renamed: the user's box; estimated_cost, fee and total_value (3 of 9 rows) equal the sample.
+  assert.deepEqual(C.sampleState(r3.B, '', '').matches, [{k: 'facts', name: 'Contract facts', n: 3, of: 9}]);
+  // A user's own what-if makes the full sample mixed.
   assert.equal(C.sampleState(C.SAMPLES, '02/01/2027', '250000').mode, 'mixed');
-  // Clear on the full sample with one actual edited leaves only that row under its header.
-  const edited = {...C.SAMPLES, actuals: C.SAMPLES.actuals.replace('10/2025,0001,210000', '10/2025,0001,211000')}, c = C.clearSample(edited, W.wd, W.wa);
-  assert.deepEqual(c.texts, {facts: '', funding: '', actuals: 'month,line,cost,fee\n10/2025,0001,211000,14700\n', forecast: ''});
 });
 
 test('R2 L1: every export carries the sample note in the mixed state', () => {
   const own = {...R2, forecast: C.TEMPLATES.forecast}, st = C.sampleState(own, '', ''), note = C.sampleNote(st);
-  assert.equal(note, 'Includes invented sample data: Forecast (2 of 2 rows). Not real figures.');
+  // R2F's estimated_cost 1000000 and fee 70000 equal the template's rows, so 2 of its 5 facts rows are counted too.
+  assert.equal(note, 'Includes invented sample data: Forecast. Not real figures. Some rows equal rows of the invented sample: Contract facts, 2 of 5 rows. Check that they are your figures.');
+  // The user's box with rows equal to the sample's carries its note into the exports too.
+  const m = C.sampleNote(C.sampleState({...R2, forecast: C.TEMPLATES.forecast.replace('05/2027,0001,90000', '05/2027,0001,91000')}, '', ''));
+  assert.equal(m, 'Some rows equal rows of the invented sample: Contract facts, 2 of 5 rows and Forecast, 1 of 2 rows. Check that they are your figures.');
+  assert.equal(C.toCSV(C.monthRows(C.analyze(C.readAll(R2).d, {basis: 't3'}), m)).split('\n')[0], C.toCSV([[m]]), 'a note with commas is one quoted cell');
   const r = C.analyze(C.readAll(own).d, {basis: 'forecast'});
-  assert.equal(C.toCSV(C.monthRows(r, note)).split('\n')[0], note);
+  assert.equal(C.toCSV(C.monthRows(r, note)).split('\n')[0], C.toCSV([[note]]));
   assert.equal(C.toTSV(C.monthRows(r, note)).split('\n')[0], note);
   const svg = C.exportSVG(r, note);
   assert.ok(svg.includes(`>${note}</text>`)); assert.equal(wellFormed(svg), null);
@@ -694,4 +702,188 @@ test('R2 M2: every stated sum and difference ties, on 20 review scenarios and 25
   // The same scenarios in whole dollars: trailing averages still give fractional months, so the month table must still tie.
   for (let seed = 1; seed <= 60; seed++) { const t = Object.fromEntries(Object.entries(centsScenario(seed)).map(([k, v]) => [k, v.replace(/(\d)\.\d\d\b/g, '$1')])); if (C.readAll(t).errors.length) continue; ties(t, `whole seed ${seed}`); w++; }
   assert.ok(w >= 40, `only ${w} whole-dollar scenarios read cleanly`);
+});
+
+// ---------- fix round 3 ----------
+// Base from repro r3-05: funding 0001 600,000 (fee 42,000) and 0002 400,000 (fee 28,000); actuals 0001 90/95/99K, 0002 40/42/44K, Jan to Mar 2027.
+const R3 = {facts: 'field,value\ncontract,Heron-7\nestimated_cost,5000000\nfee,350000\npop_end,12/31/2027\nfunding,incremental\n',
+  funding: 'date,line,amount,fee\n01/04/2027,0001,600000,42000\n01/04/2027,0002,400000,28000\n',
+  actuals: 'month,line,cost,fee\n01/2027,0001,90000,6300\n01/2027,0002,40000,2800\n02/2027,0001,95000,6650\n02/2027,0002,42000,2940\n03/2027,0001,99000,6930\n03/2027,0002,44000,3080\n',
+  forecast: 'month,cost,fee\n04/2027,150000,10500\n05/2027,150000,10500\n06/2027,150000,10500\n'};
+const r3 = t => C.readAll({...R3, ...t});
+const r3ok = t => { const rd = r3(t); assert.deepEqual(rd.errors, [], JSON.stringify(t)); return rd; };
+const msgs = rd => rd.warnings.map(w => w.msg).filter(m => !m.startsWith('The forecast ends'));
+const funded = rd => sum3(rd.d.funding, 'amount'), costs = rd => sum3(rd.d.actuals, 'cost');
+const sum3 = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
+
+test('R3 1b, 1e: a total row by name is left out when it ties, quoted by its label, and refused when it does not', () => {
+  // Program total 1,000,000 = 600,000 + 400,000, fee 70,000 = 42,000 + 28,000: left out, so funded stays 1,000,000.
+  let rd = r3ok({funding: R3.funding + '01/04/2027,Program total,1000000,70000\n'});
+  assert.equal(funded(rd), 1000000);
+  assert.deepEqual(msgs(rd), ['“Program total” on row 4 equals the sum of the other rows, $1,000,000 with fee $70,000, so it was left out.'], 'the note quotes the label, not the date');
+  // ITD on Mar 2027 = 99,000 + 44,000 = 143,000, fee 6,930 + 3,080 = 10,010: the March rows. Cost to date stays 410,000.
+  rd = r3ok({actuals: R3.actuals + '03/2027,ITD,143000,10010\n'});
+  assert.equal(costs(rd), 410000);
+  assert.deepEqual(msgs(rd), ['“ITD” on row 8 equals the sum of the other Mar 2027 rows, $143,000 with fee $10,010, so it was left out.']);
+  // Grand Total 900,000 ties to nothing (other rows 1,000,000): refused with both figures.
+  const e = r3({funding: R3.funding + '01/04/2027,Grand Total,900000,70000\n'}).errors;
+  assert.deepEqual([e.length, e[0].row, e[0].msg], [1, 4, '“Grand Total” makes row 4 a total row, but its amount of $900,000 does not equal the $1,000,000 the other rows add up to, or any group of them.']);
+  // Following the fix (removing the row) gives the right figure.
+  assert.equal(funded(r3ok({})), 1000000);
+  // A sub-total above its group: Sub-total 600,000 then 0001.1 400,000 and 0001.2 200,000 below it, down to the end.
+  rd = r3ok({funding: 'date,line,amount,fee\n01/04/2027,Sub-total,600000,42000\n01/04/2027,0003,400000,28000\n01/04/2027,0004,200000,14000\n'});
+  assert.deepEqual([funded(rd), msgs(rd)[0]], [600000, '“Sub-total” on row 2 equals the sum of the other rows, $600,000 with fee $42,000, so it was left out.']);
+  // Two subtotals, each after its group: 300 + 200 = 500, then 100 + 50 = 150, then a Total of 650 over both groups.
+  rd = r3ok({funding: 'date,line,amount\n01/04/2027,0001,300\n01/04/2027,0002,200\n01/04/2027,Subtotal,500\n01/04/2027,0003,100\n01/04/2027,0004,50\n01/04/2027,sub total,150\n01/04/2027,Total,650\n'});
+  assert.equal(funded(rd), 650);
+  assert.deepEqual(msgs(rd).filter(m => m.includes('left out')), ['“Subtotal” on row 4 equals the sum of the rows above it, $500, so it was left out.', '“sub total” on row 7 equals the sum of the rows above it, $150, so it was left out.', '“Total” on row 8 equals the sum of the other rows, $650, so it was left out.']);
+});
+
+test('R3 1b: a name that merely holds a total word needs two rows to tie, is never silent, and is not summed', () => {
+  // "Sum Systems" 50 against the one other row (100): a mere name needs two, so it is kept as an ordinary row, with a note.
+  // Sums run only over rows with no total word, so Total 150 sees 100 and is refused, naming both figures.
+  const e = r3({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum Systems,50\n01/04/2027,Total,150\n'});
+  assert.deepEqual([e.errors.length, e.errors[0].msg, msgs(e)[0]], [1, '“Total” makes row 4 a total row, but its amount of $150 does not equal the $100 the other rows add up to, or any group of them.',
+    '“Sum Systems” on row 3 holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.']);
+  // Following the fix (remove the Total row) gives 100 + 50 = 150.
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum Systems,50\n'})), 150);
+  // "Total" alone, equal to one other row (100), may tie to one row: left out.
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Total,100\n'})), 100);
+  // "Sum Systems" equal to the single other row is still kept: 100 + 100 = 200.
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum Systems,100\n'})), 200);
+});
+
+test('R3 1b tiers: T2 ends with total, T3 holds one, T4 is never tested; an inexact tie states its difference', () => {
+  const q = rd => msgs(rd).filter(m => m.startsWith('“'));
+  const F = rows => r3ok({funding: 'date,line,amount\n' + rows.map(([l, a]) => `01/04/2027,${l},${a}\n`).join('')});
+  // T2 "Program total" 900 against 1,000 (600 + 400): no tie, kept with a note, not refused. Funded 600 + 400 + 900 = 1,900.
+  let rd = F([['0001', 600], ['0002', 400], ['Program total', 900]]);
+  assert.deepEqual([funded(rd), q(rd)], [1900, ['“Program total” on row 4 holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.']]);
+  // T2 may tie to one row: "CLIN 0001 subtotal" 100 = 0001 100, left out. Funded 100.
+  assert.equal(funded(F([['0001', 100], ['CLIN 0001 subtotal', 100]])), 100);
+  // T3 "Total station survey" 100 = one row of 100: needs two, kept. Funded 200. Against 60 + 40 it ties two rows: left out, funded 100.
+  assert.equal(funded(F([['0001', 100], ['Total station survey', 100]])), 200);
+  assert.equal(funded(F([['0001', 60], ['0002', 40], ['Total station survey', 100]])), 100);
+  // T4: 300,000 + 300,000 against 600,000 with no total word is three funding steps. Funded 1,200,000, no note.
+  rd = F([['0001', 300000], ['0002', 300000], ['0003', 600000]]);
+  assert.deepEqual([funded(rd), q(rd)], [1200000, []]);
+  // Inexact ties: 1,000,500 against 1,000,000 is 0.05 percent off, inside 0.1 percent; 1,000,000.75 is inside $1.
+  assert.deepEqual(q(F([['0001', 600000], ['0002', 400000], ['Total', 1000500]])), ['“Total” on row 4 is within $500 of the sum of the other rows, $1,000,000, so it was left out.']);
+  assert.deepEqual(q(F([['0001', 600000], ['0002', 400000], ['Total', 1000000.75]])), ['“Total” on row 4 is within $0.75 of the sum of the other rows, $1,000,000, so it was left out.']);
+});
+
+test('R3 1b windows: a missed subtotal is still a boundary, nested totals tie at every level, thousands get half a unit per row', () => {
+  const F = rows => r3({funding: 'date,line,amount\n' + rows.map(([l, a]) => `01/04/2027,${l},${a}\n`).join('')});
+  const q = rd => msgs(rd).filter(m => m.startsWith('“'));
+  // Cascade: 300,000 + 200,000 = 500,000, but the first subtotal says 501,500 (0.3 percent, 1,500 off; tolerance is the larger of
+  // 0.1 percent, 501.50, and 2 rows x 500 = 1,000, so it misses). Then 100,000 + 50,000 = 150,000 and 70,000 + 30,000 = 100,000.
+  const cascade = first => [['0001', 300000], ['0002', 200000], [first, 501500], ['0003', 100000], ['0004', 50000], ['Subtotal', 150000], ['0005', 70000], ['0006', 30000], ['Subtotal', 100000]];
+  // T2 first: kept with a note, the other two left out. Funded 300 + 200 + 501.5 + 100 + 50 + 70 + 30 = 1,251,500.
+  let rd = F(cascade('CLIN 0001 subtotal'));
+  assert.deepEqual([rd.errors, funded(rd), q(rd)], [[], 1251500, ['“CLIN 0001 subtotal” on row 4 holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.',
+    '“Subtotal” on row 7 equals the sum of the rows above it, $150,000, so it was left out.', '“Subtotal” on row 10 equals the sum of the rows above it, $100,000, so it was left out.']]);
+  // T1 first: refused with both figures; the other two still tie.
+  rd = F(cascade('Subtotal'));
+  assert.deepEqual([rd.errors.length, rd.errors[0].row, q(rd).length], [1, 4, 2]);
+  // Nested: subtotals 300 (100 + 200) and 400, a section total of 700 back to the start, a third subtotal 1,000, a Total of 1,700.
+  rd = F([['0001', 100], ['0002', 200], ['Subtotal', 300], ['0003', 400], ['Subtotal', 400], ['Section total', 700], ['0004', 1000], ['Subtotal', 1000], ['Total', 1700]]);
+  assert.deepEqual([rd.errors, funded(rd)], [[], 1700]);
+  assert.equal(q(rd)[2], '“Section total” on row 7 equals the sum of the rows from row 2 to row 6, $700, so it was left out.');
+  // Thousands: three rows of 1,000 may each hide 500, so a Total of 4,000 against 3,000 ties (1,000 off, tolerance 1,500); 5,000 does not.
+  assert.deepEqual(q(F([['0001', 1000], ['0002', 1000], ['0003', 1000], ['Total', 4000]])), ['“Total” on row 5 is within $1,000 of the sum of the other rows, $3,000, so it was left out.']);
+  assert.equal(F([['0001', 1000], ['0002', 1000], ['0003', 1000], ['Total', 5000]]).errors.length, 1);
+});
+
+test('R3 1c: total labels in the date or month column', () => {
+  // Total in the month column: 90 + 95 + 99 + 40 + 42 + 44 = 410K cost, fee 28,700: left out.
+  const rd = r3ok({actuals: R3.actuals + 'Total,,410000,28700\n'});
+  assert.equal(costs(rd), 410000);
+  // To date of 400,000 ties to nothing: refused as a total row, not as a bad month.
+  const e = r3({actuals: R3.actuals + 'To date,,400000,28700\n'}).errors[0];
+  assert.equal(e.msg, '“To date” makes row 8 a total row, but its cost of $400,000 does not equal the $410,000 the other rows add up to, or any group of them.');
+});
+
+test('R3 1a: rollups by line id', () => {
+  // Repro r3-05: 0001 600,000 = 0001.1 400,000 + 0001.2 200,000 (fee 42,000 = 28,000 + 14,000): left out, funded 600,000.
+  let rd = r3ok({funding: 'date,line,amount,fee\n01/04/2027,0001,600000,42000\n01/04/2027,0001.1,400000,28000\n01/04/2027,0001.2,200000,14000\n'});
+  assert.equal(funded(rd), 600000);
+  assert.equal(msgs(rd)[0], 'Line 0001 equals the sum of lines 0001.1 and 0001.2 under it, $600,000 with fee $42,000, so its rows were left out.');
+  // Actuals: 0001 130,000 each month = 90,000 + 40,000, three months: 390,000 counted once.
+  const kids = [1, 2, 3].map(m => `0${m}/2027,0001,130000,9100\n0${m}/2027,0001.1,90000,6300\n0${m}/2027,0001.2,40000,2800\n`).join('');
+  assert.equal(costs(r3ok({funding: 'date,line,amount,fee\n01/04/2027,0001,1000000,70000\n', actuals: 'month,line,cost,fee\n' + kids})), 390000);
+  // A trailing separator and spaces are dropped: "0001. " is 0001.
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027, 0001. ,600\n01/04/2027,0001.1,400\n01/04/2027,0001.2,200\n'})), 600);
+  // Whole segments: 1.10 is not under 1.1, so 1.1 (100) and 1.10 (50) are two lines: 150.
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,1.1,100\n01/04/2027,1.10,50\n'})), 150);
+  // A true dotted parent that misses: 0001 700,000 against 600,000; the fee ties (42,000), so only the amount is named.
+  const e = r3({funding: 'date,line,amount,fee\n01/04/2027,0001,700000,42000\n01/04/2027,0001.1,400000,28000\n01/04/2027,0001.2,200000,14000\n'}).errors;
+  assert.deepEqual([e.length, e[0].msg], [1, 'Line 0001 has lines 0001.1 and 0001.2 under it but is not their sum: its amount is $700,000 and theirs add up to $600,000.']);
+  assert.match(e[0].fix, /^If line 0001 is a rollup of the lines under it, remove its rows\. If line 0001 is the whole figure/);
+  // Each fix reaches its figure: remove 0001 (600,000), remove the lines under it (700,000), or renumber them (1,300,000).
+  assert.equal(funded(r3ok({funding: 'date,line,amount,fee\n01/04/2027,0001.1,400000,28000\n01/04/2027,0001.2,200000,14000\n'})), 600000);
+  assert.equal(funded(r3ok({funding: 'date,line,amount,fee\n01/04/2027,0001,700000,42000\n'})), 700000);
+  assert.equal(funded(r3ok({funding: 'date,line,amount,fee\n01/04/2027,0001,700000,42000\n01/04/2027,0003,400000,28000\n01/04/2027,0004,200000,14000\n'})), 1300000);
+  // Loose relations: 0001 over 0001-A and 0001_B, or 1.0 over 1.1 and 1.2. A tie is left out; no tie leaves ordinary rows, no refusal.
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,600\n01/04/2027,0001-A,400\n01/04/2027,0001_B,200\n'})), 600);
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,700\n01/04/2027,0001-A,400\n01/04/2027,0001_B,200\n'})), 1300);
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,1.0,600\n01/04/2027,1.1,400\n01/04/2027,1.2,200\n'})), 600);
+  assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,1.0,50\n01/04/2027,1.1,400\n01/04/2027,1.2,200\n'})), 650);
+});
+
+test('R3 1d: running totals', () => {
+  for (const h of ['Cumulative cost', 'cum_cost', 'Cost to date', 'ITD cost', 'CTD', 'Running total']) {
+    const e = r3({actuals: `month,${h}\n01/2027,130000\n`}).errors[0];
+    assert.equal(e.msg, `The column “${h}” holds running totals, and this page adds the months up itself.`, h);
+    assert.equal(e.fix, 'Paste the amount for each month on its own, under a column named cost.');
+  }
+  // An ordinary header whose cost never falls over six months and at least doubles: 100K, 200K ... 600K. A note only.
+  const rd = r3ok({actuals: 'month,cost\n' + [1, 2, 3, 4, 5, 6].map(m => `0${m}/2027,${m}00000`).join('\n') + '\n', forecast: ''});
+  assert.ok(msgs(rd).includes('The cost never falls across the 6 months from Jan 2027 to Jun 2027. If these are running totals, paste the amount for each month instead.'));
+  // Not on the sample (cost rises 260K to 462K, less than double) or the templates.
+  for (const t of [C.SAMPLES, C.TEMPLATES]) assert.ok(!C.readAll(t).warnings.some(w => w.msg.includes('never falls')));
+});
+
+test('R3 2: the thousands split is found in every form the page reads as a number', () => {
+  // Repro r3-01: each third actual row splits an amount in a form parseNumber reads. Each is refused, as -90,000 is.
+  const A = 'month,cost,fee\n01/2027,90000,6300\n02/2027,95000,6650\n03/2027,';
+  for (const [cell, as] of [['$ 90,000', '$ 90'], ['€90,000', '€90'], ['£90,000', '£90'], ['90,000-', '90'], ['90,000.00-', '90'], ['$-90,000', '$-90'], ['–90,000', '–90'], ['-90,000', '-90']]) {
+    const e = r3({funding: 'date,amount,fee\n01/04/2027,600000,42000\n', actuals: A + cell + '\n'}).errors;
+    const [n, g] = cell.split(',');
+    assert.deepEqual([e.length, e[0].msg], [1, `Row 4 reads two ways: cost ${as === n ? n : as} and fee ${g}, or cost ${cell}.`], cell);
+  }
+});
+
+test('R3 6: more than two decimals is rounded to cents with a count; exactly three after a short whole part is refused', () => {
+  // Repro r3-06: 1,000,000 ÷ 12 = 83,333.3333...: two cells rounded to 83,333.33.
+  const rd = r3ok({forecast: 'month,cost\n04/2027,83333.3333333333\n05/2027,83333.3333333333\n'});
+  assert.deepEqual(rd.d.forecast.map(r => r.cost), [83333.33, 83333.33]);
+  assert.ok(rd.warnings.some(w => w.msg === '2 amounts had more than two digits after the point and were rounded to cents.'));
+  // 90,000.1234 to 90,000.12 and 6,300.0086 to 6,300.01.
+  const a = r3ok({actuals: 'month,cost,fee\n01/2027,90000.1234,6300.0086\n02/2027,95000,6650\n03/2027,99000,6930\n'});
+  assert.deepEqual([a.d.actuals[0].cost, a.d.actuals[0].fee], [90000.12, 6300.01]);
+  assert.deepEqual(C.readMoney('0.125'), {v: 0.13, rounded: true});
+  assert.equal(C.readMoney('600.000').fix, 'Amounts take at most two digits after the point. If the point separates thousands, write 600000; if it is a decimal point, write 600.00.');
+});
+
+test('R3 7: a 3-digit line id after a fee under 1,000 reads two ways, with its own fix', () => {
+  const e = r3({actuals: 'month,cost,fee,line\n01/2027,8000,560,001\n02/2027,8000,560,"001"\n03/2027,8000,560,"001"\n', funding: 'date,line,amount\n01/04/2027,001,600000\n'}).errors;
+  assert.deepEqual([e.length, e[0].msg, e[0].fix], [1, 'Row 2 reads two ways: fee 560 and line 001, or fee 560,001.',
+    'If 001 is a line id, put it in quotes, as "001", or paste the cells from Excel, which arrive tab-separated. If 560,001 is one amount, write 560001.']);
+  // Following the fix: quoted ids read as line 001 with fee 560.
+  const rd = r3ok({actuals: 'month,cost,fee,line\n01/2027,8000,560,"001"\n02/2027,8000,560,"001"\n03/2027,8000,560,"001"\n', funding: 'date,line,amount\n01/04/2027,001,600000\n'});
+  assert.deepEqual([rd.d.actuals[0].fee, rd.d.actuals[0].ln], [560, '001']);
+});
+
+test('R3 4: the lead line, the CSV and the copied table use the shown figures', () => {
+  // Repro r3-04 (whole dollars, trailing 3 months). Projected months are 97,216.67 cost and 7,114.67 fee: shown $97,217 and $7,115.
+  const t = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'r3-sample.json'), 'utf8')).whole;
+  const r = C.analyze(C.readAll(t).d, {basis: 't3'}), rows = C.monthRows(r), jun = rows.find(x => x[0] === 'Jun 2027'), may = rows.find(x => x[0] === 'May 2027');
+  // Trailing 3 = Mar to May: cost (141,820 + 52,975 + 96,855) ÷ 3 = 97,216.67, fee (4,779 + 13,202 + 3,363) ÷ 3 = 7,114.67.
+  // Jun cumulative spend = May's 1,211,082 + 97,217 + 7,115 = 1,315,414; remaining 1,665,140 − 1,315,414 = 349,726, as the page shows.
+  assert.deepEqual([jun[2], jun[3], may[5], jun[5], jun[7]], [97217, 7115, 1211082, 1315414, 349726]);
+  assert.equal(jun[5], may[5] + jun[2] + jun[3]);
+  assert.equal(jun[7], jun[6] - jun[5]);
+  for (const row of rows.slice(1)) for (const v of row.slice(2, 10)) assert.ok(v === '' || Number.isInteger(v), `whole dollars only: ${v}`);
+  // The lead's "left at" figure is the last row's Remaining as shown.
+  assert.equal(C.shown(r, r.bases.t3.end).remaining, rows[rows.length - 1][7]);
 });

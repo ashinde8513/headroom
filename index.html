@@ -210,18 +210,17 @@ function parseNumber(v) {
   if (!isFinite(n)) return NaN;
   return neg ? -n : n;
 }
-// A dollar cell: {v} or {msg, fix}. A percent sign, or more than two digits after the point, is refused rather than guessed.
+// A dollar cell: {v} or {msg, fix}. A percent sign, or exactly three digits after a short whole part (600.000), is refused
+// rather than guessed. Other amounts with more than two digits after the point are rounded to cents: {v, rounded: true}.
 function readMoney(raw) {
   const v = parseNumber(raw);
   if (Number.isNaN(v)) return {msg: `“${raw}” is not a number.`, fix: 'Enter a number in US format, such as 1250000.50, or "1,250,000.50" in quotes.'};
   if (v != null && String(raw).includes('%')) return {msg: `“${raw}” is a percent, not a dollar amount.`, fix: 'Enter the amount in dollars, without a percent sign.'};
   const [ip, dp = ''] = String(raw).replace(/[^\d.]/g, '').split('.');
   if (v != null && dp.length > 2) {
-    const two = (+`${ip || 0}.${dp}`).toFixed(2);
-    // 600.000 may be European thousands; 0.125 cannot be, since a thousands group never follows a lone 0.
-    return dp.length === 3 && /^[1-9]\d{0,2}$/.test(ip)
-      ? {msg: `“${raw}” has three digits after the point, so the point may be a thousands separator.`, fix: `Amounts take at most two digits after the point. If the point separates thousands, write ${ip}${dp}; if it is a decimal point, write ${two}.`}
-      : {msg: `“${raw}” has ${dp.length} digits after the point.`, fix: `Amounts take at most two digits after the point, such as ${two}.`};
+    // 600.000 may be European thousands; 0.125 or 83333.3333 cannot be, since a thousands group follows only 1 to 3 digits, not 0.
+    if (dp.length === 3 && /^[1-9]\d{0,2}$/.test(ip)) return {msg: `“${raw}” has three digits after the point, so the point may be a thousands separator.`, fix: `Amounts take at most two digits after the point. If the point separates thousands, write ${ip}${dp}; if it is a decimal point, write ${(+`${ip}.${dp}`).toFixed(2)}.`};
+    return {v: Math.round(v * 100) / 100, rounded: true};
   }
   return {v};
 }
@@ -229,6 +228,20 @@ const hasCents = v => Math.round(Math.abs(v) * 100) % 100 !== 0;
 const QUOTES = 'A number with thousands commas must be in quotes in comma-separated text, such as "600,000", or write 600000. Pasting cells from Excel avoids this.';
 const NOTE_QUOTES = 'A comma inside a name or note splits the cell. Put that cell in quotes, such as "rework, phase 2", or paste the cells straight from Excel.';
 const TWO_WAY = 'Write amounts without thousands commas, or put each amount in quotes, or paste the cells straight from Excel.';
+const roundedNote = n => `${n} amount${n === 1 ? '' : 's'} had more than two digits after the point and ${n === 1 ? 'was' : 'were'} rounded to cents.`;
+// Words that mark a row as a sum of other rows: the whole label, or a whole word in it.
+const TOTAL_WORD = /(^|[^a-z0-9])(total|totals|sub[\s_-]?totals?|itd|sum|cumulative|to[\s_-]*date)([^a-z0-9]|$)/i;
+// Tiers of a labelled row. T1: the whole label is a total phrase ("Total", "Grand total", "Sub-total", "ITD", "To date").
+// T2: the label ends with total or subtotal ("Program total", "CLIN 0001 subtotal"). T3: a total word elsewhere ("Total station survey").
+const TOTAL_PHRASE = /^(grand\s+)?(totals?|sub[\s_-]?totals?|itd|sum|cumulative|to[\s_-]*date)$/i;
+const TOTAL_END = /(^|[^a-z0-9])(totals?|sub[\s_-]?totals?)$/i;
+// A header naming a running total.
+const RUNNING = /(^|[^a-z0-9])(cum|cumul|cumulative|itd|ctd|running|to[\s_-]*date)([^a-z0-9]|$)/i;
+// A sum row ties to n rows when it is within $1 or 0.1 percent of them, or, in a column rounded to thousands, within half a
+// thousand per summed row when that is larger. The unit stops at a thousand: round invented or planned figures (600,000 and
+// 400,000) would otherwise give a unit of 100,000 and let 900,000 tie to 1,000,000.
+const ties = (a, b, n = 0, th = false) => Math.abs(a - b) <= Math.max(1, Math.abs(b) * 0.001, th ? n * 500 : 0);
+const thousands = (rows, k) => rows.some(r => r[k]) && rows.every(r => Math.round(r[k] * 100) % 100000 === 0);
 // Extra cells that look like thousands groups get the number advice; anything else is a name or note with a comma in it.
 const extraFix = extra => extra.filter(c => c !== '').every(c => /^\d{3}(\.\d*)?\)?$/.test(c)) ? QUOTES : NOTE_QUOTES;
 const WORKBOOK = {msg: 'This is an Excel workbook, not text.', fix: 'Copy the cells in Excel and paste them here, or save the sheet as CSV.'};
@@ -264,20 +277,25 @@ function parseTable(text) {
 }
 
 // Comma text only. An unquoted "90,000" splits into the cells "90" and "000". A run of cells that reads as one
-// number with thousands commas (1 to 3 digits not starting with 0, then groups of exactly 3, the last may carry
-// cents or a closing bracket), starting in a money column, with the row still valid once the run is joined,
-// means the row reads two ways. The message; null when it reads one way only.
-function twoWay(r, starts, width, need, name) {
-  const c = r.cells, open = /^[-+−]?\(?\$?[1-9]\d{0,2}$/, group = /^\d{3}$/, tail = /^\d{3}(\.\d*)?\)?$/, bare = i => i < c.length && !r.quoted[i];
+// number with thousands commas (1 to 3 digits not starting with 0, after any currency mark, sign or bracket; then
+// groups of exactly 3, the last may carry cents, a closing bracket or a trailing minus), starting in a money column,
+// where the joined run is a number the page's own reader takes and the row is still valid once joined, means the
+// row reads two ways. {msg, fix}; null when it reads one way only.
+function twoWay(r, starts, width, need, name, lineAt) {
+  const c = r.cells, group = /^\d{3}$/, tail = /^\d{3}(\.\d*)?[)\-‒-―−]?$/, bare = i => i < c.length && !r.quoted[i];
+  const open = v => /^[1-9]\d{0,2}$/.test(v.replace(/[$€£¥\s]/g, '').replace(/^[-+‒-―−(]+/, ''));
   for (const i of starts) {
-    if (i == null || !bare(i) || !open.test(c[i])) continue;
+    if (i == null || !bare(i) || !open(c[i])) continue;
     let j = i + 1;
     while (bare(j) && group.test(c[j])) j++;
-    if (bare(j) && tail.test(c[j])) j++;
+    if (bare(j) && !group.test(c[j]) && tail.test(c[j])) j++;
     if (j - i < 2) continue;
     const joined = c.slice(i, j).join(','), alt = [...c.slice(0, i), joined, ...c.slice(j)];
     if (alt.length > width || need.some(k => !alt[k]) || Number.isNaN(parseNumber(joined))) continue;
-    return `Row ${r.line} reads two ways: ${joinAnd(c.slice(i, j).map((v, k) => `${name(i + k)} ${v}`))}, or ${name(i)} ${joined}.`;
+    const msg = `Row ${r.line} reads two ways: ${joinAnd(c.slice(i, j).map((v, k) => `${name(i + k)} ${v}`))}, or ${name(i)} ${joined}.`;
+    // A 3-digit line id after an amount under 1,000 (8000,560,001) is a real second reading, so it is refused too, with its own fix.
+    if (lineAt != null && lineAt > i && lineAt < j) return {msg, fix: `If ${c[lineAt]} is a line id, put it in quotes, as "${c[lineAt]}", or paste the cells from Excel, which arrive tab-separated. If ${joined} is one amount, write ${joined.replace(/,/g, '')}.`};
+    return {msg, fix: TWO_WAY};
   }
   return null;
 }
@@ -322,7 +340,6 @@ function parseMonth(v) {
   return {month: ym(y, m)};
 }
 
-const TOTAL_ROW = /^(grand\s*)?(sub\s*)?totals?\b/i;
 const LINE = ['line', 'clin', 'slin', 'lineitem', 'contractline'];
 const SCHEMA = {
   funding: {title: 'Funding actions', key: 'date', amt: 'amount', reads: 'date, amount, and optionally line and fee',
@@ -352,41 +369,116 @@ const MONEY_FACTS = ['estimated_cost', 'fee', 'total_value'];
 const RANGE = 'the clause prescriptions at FAR 52.232-20 and 52.232-22 allow';
 
 function readTable(kind, text) {
-  const sc = SCHEMA[kind], T = sc.title, out = {kind, rows: [], errors: [], warnings: [], ignored: [], has: {}};
+  const sc = SCHEMA[kind], T = sc.title, A = sc.amt, out = {kind, rows: [], errors: [], warnings: [], ignored: [], has: {}};
   const fail = (msg, fix) => { out.errors.push({table: T, msg, fix}); return out; };
   if (isWorkbook(text)) return fail(WORKBOOK.msg, WORKBOOK.fix);
   const t = parseTable(text);
   if (!t.rows.length) return kind === 'forecast' ? out : fail('There is no data.', 'Paste rows under a header line, or load the sample.');
   const head = t.rows[0].cells, idx = {}, lastCol = head.reduce((a, h, i) => h ? i : a, -1);
+  const run = head.find(h => RUNNING.test(h));
+  if (run) return fail(`The column “${run}” holds running totals, and this page adds the ${kind === 'funding' ? 'actions' : 'months'} up itself.`, `Paste the amount for each ${kind === 'funding' ? 'funding action' : 'month'} on its own, under a column named ${A}.`);
   head.forEach((h, i) => { const n = norm(h), k = Object.keys(sc.cols).find(c => sc.cols[c].includes(n)); if (k && !(k in idx)) idx[k] = i; else if (n) out.ignored.push(h); });
-  const miss = [sc.key, sc.amt].filter(k => !(k in idx));
+  const miss = [sc.key, A].filter(k => !(k in idx));
   if (miss.length) return fail(`Missing column${miss.length > 1 ? 's' : ''}: ${miss.join(', ')}.`,
     head.length === 1 && head[0].includes(';') ? 'This looks semicolon-separated. Paste the cells from Excel, or save the file with commas.'
       : `The header row reads: ${head.filter(Boolean).join(', ') || 'nothing'}. This table reads ${sc.reads}. Rename or add columns to match.`);
   out.has = {fee: 'fee' in idx, line: 'line' in idx};
   const colName = i => Object.keys(idx).find(k => idx[k] === i) || head[i] || `column ${i + 1}`;
+  const sums = []; let rounded = 0;
   for (const r of t.rows.slice(1)) {
     // An unquoted "600,000" splits into two cells; read as 600 it would be wrong with no sign, so the whole row is refused.
     if (r.cells.slice(lastCol + 1).some(c => c !== '')) { out.errors.push({table: T, row: r.line, msg: 'This row has more cells than the header has columns.', fix: extraFix(r.cells.slice(lastCol + 1))}); continue; }
     const cell = k => k in idx ? (r.cells[idx[k]] || '') : '';
     const n0 = out.errors.length, err = (k, msg, fix) => out.errors.push({table: T, row: r.line, col: head[idx[k]], msg, fix});
     const key = cell(sc.key);
-    if (TOTAL_ROW.test(key) || TOTAL_ROW.test(cell('line'))) { out.warnings.push({table: T, row: r.line, msg: `“${key || cell('line')}” looks like a total, so the row was left out.`}); continue; }
-    const two = t.delim === ',' && twoWay(r, [idx[sc.amt], idx.fee], lastCol + 1, [idx[sc.key], idx[sc.amt]], colName);
-    if (two) { out.errors.push({table: T, row: r.line, msg: two, fix: TWO_WAY}); continue; }
-    const when = sc.key === 'date' ? parseDate(key) : parseMonth(key);
+    const two = t.delim === ',' && twoWay(r, [idx[A], idx.fee], lastCol + 1, [idx[sc.key], idx[A]], colName, idx.line);
+    if (two) { out.errors.push({table: T, row: r.line, ...two}); continue; }
+    // A label such as Total, ITD or Sum, in the date or month column or the line column, marks a sum of other rows.
+    const label = [key, cell('line')].find(c => c && TOTAL_WORD.test(c));
+    const when = label && label === key ? {} : sc.key === 'date' ? parseDate(key) : parseMonth(key);
     if (when == null) err(sc.key, `The ${sc.key} is blank.`, sc.key === 'date' ? 'Enter the date as MM/DD/YYYY.' : 'Enter the month as MM/YYYY or Mon YYYY.');
     else if (when.err) err(sc.key, `“${key}” is not a ${sc.key} this page reads.`, when.err);
     const num = (k, need) => {
       const m = readMoney(cell(k));
       if (m.msg) { err(k, m.msg, m.fix); return 0; }
       if (m.v == null && need) { err(k, `The ${k} is blank.`, 'Enter the amount, or 0.'); return 0; }
+      if (m.rounded) rounded++;
       return m.v || 0;
     };
-    const amount = num(sc.amt, true), fee = num('fee');
+    const amount = num(A, true), fee = num('fee');
     if (kind === 'funding' && fee && (Math.sign(fee) !== Math.sign(amount) || Math.abs(fee) > Math.abs(amount))) err('fee', `The fee portion ${cell('fee')} does not fit inside the amount ${cell('amount')}.`, 'Enter the part of this action set aside for fee, with the same sign as the amount.');
     if (out.errors.length > n0) continue;
-    out.rows.push({row: r.line, ...when, [sc.amt]: amount, fee, ln: cell('line')});
+    const row = {row: r.line, ...when, [A]: amount, fee, ln: cell('line')};
+    if (label) sums.push({...row, label, inKey: label === key}); else out.rows.push(row);
+  }
+  if (rounded) out.warnings.push({table: T, msg: roundedNote(rounded)});
+  const fm = v => (hasCents(v) ? cents : money)(v);
+  // "equals X, $S" when exact; otherwise "is within $D of X, $S", with the fee's difference too when it has one.
+  const near = (a, f, b, g, what) => {
+    const d = [Math.abs(a - b), Math.abs(f - g)].map(v => Math.round(v * 100) / 100), fee = out.has.fee ? ` with fee ${fm(g)}` : '';
+    if (!d[0] && !d[1]) return `equals ${what}, ${fm(b)}${fee}`;
+    return `is within ${[d[0] ? fm(d[0]) : '', d[1] ? `${fm(d[1])} on the fee` : ''].filter(Boolean).join(' and ')} of ${what}, ${fm(b)}${fee}`;
+  };
+  // Sum rows. Sums run only over rows whose labels hold no total word. A labelled row is left out when it ties to all those rows,
+  // to the rows back to the start of the box or to any earlier labelled row (so nested totals tie at every level), forward the
+  // same way (a total above its group), or to the rows of its own month. Every labelled row is a boundary, tied or not, so one
+  // missed subtotal does not make the next one miss. T1 (or a label in the date or month column) may tie to one row and is
+  // refused when it ties to nothing; T2 may tie to one row and T3 needs two; both are otherwise kept as ordinary rows with a note.
+  // An unlabelled row is never tested: one amount per row ties by chance. Running sums keep each window one subtraction.
+  const all = [...out.rows, ...sums].sort((a, b) => a.row - b.row), st = new Map(), hit = new Map();
+  const pre = [[0, 0, 0]], byMonth = new Map(), cut = [];
+  all.forEach((x, i) => {
+    const p = pre[i];
+    if (x.label) { cut.push(i); pre.push(p); return; }
+    pre.push([p[0] + x[A], p[1] + x.fee, p[2] + 1]);
+    const m = byMonth.get(x.month) || [0, 0, 0]; byMonth.set(x.month, [m[0] + x[A], m[1] + x.fee, m[2] + 1]);
+  });
+  const span = (a, b) => [0, 1, 2].map(k => pre[b][k] - pre[a][k]), ua = thousands(all, A), uf = thousands(all, 'fee');
+  const rows = (a, b) => b - a > 1 ? `the rows from row ${all[a].row} to row ${all[b - 1].row}` : `row ${all[a].row}`;
+  cut.forEach((i, k) => {
+    const x = all[i], lb = x.label.trim(), strict = x.inKey || TOTAL_PHRASE.test(lb), need = strict || TOTAL_END.test(lb) ? 1 : 2;
+    const ends = [0, ...cut.slice(0, k).map(j => j + 1)].reverse(), stops = [...cut.slice(k + 1), all.length];
+    const groups = [['the other rows', span(0, all.length)], ['the rows above it', span(ends[0], i)], ['the rows below it', span(i + 1, stops[0])],
+      ...(x.month != null ? [[`the other ${monthLabel(x.month)} rows`, byMonth.get(x.month) || [0, 0, 0]]] : []),
+      ...ends.slice(1).map(a => [rows(a, i), span(a, i)]), ...stops.slice(1).map(b => [rows(i + 1, b), span(i + 1, b)])];
+    const g = groups.find(([, c]) => c[2] >= need && ties(x[A], c[0], c[2], ua) && ties(x.fee, c[1], c[2], uf));
+    st.set(x, g ? 'out' : strict ? 'refuse' : 'kept');
+    if (g) hit.set(x, g);
+  });
+  const counted = x => !st.has(x) || st.get(x) === 'kept';
+  const others = span(0, all.length)[0];
+  for (const x of sums) {
+    const v = st.get(x), at = {table: T, row: x.row};
+    if (v === 'out') { const [g, c] = hit.get(x); out.warnings.push({...at, msg: `“${x.label}” on row ${x.row} ${near(x[A], x.fee, c[0], c[1], `the sum of ${g}`)}, so it was left out.`}); }
+    else if (v === 'kept') out.warnings.push({...at, msg: `“${x.label}” on row ${x.row} holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.`});
+    else out.errors.push({...at, msg: `“${x.label}” makes row ${x.row} a total row, but its ${A} of ${fm(x[A])} does not equal the ${fm(others)} the other rows add up to, or any group of them.`,
+      fix: 'Remove the total row. If it is a real line, rename it so its label does not read as a total.'});
+  }
+  out.rows = all.filter(counted).map(({label, inKey, ...r}) => r);
+  // Rollups by line id. Ids are trimmed and lose a trailing separator; dotted ids compare by whole segments, so 1.1 is under 1
+  // and 1.10 is not under 1.1. A true dotted parent is left out when it ties to the lines under it and refused when it does not.
+  // Looser relations (0001 over 0001-A or 0001_2, or 1.0 over 1.1 and 1.2) are left out when they tie and are otherwise ordinary lines.
+  const nid = v => String(v).trim().replace(/[.\-_]+$/, ''), under = (p, x, d) => { const a = p.split(d), b = x.split(d); return b.length > a.length && a.every((v, i) => v === b[i]); };
+  const ids = [...new Set(out.rows.map(r => nid(r.ln)).filter(Boolean))];
+  const rel = p => { const dot = ids.filter(x => under(p, x, '.')); if (dot.length) return {kids: dot, loose: false};
+    const stem = /\.0$/.test(p) ? p.slice(0, -2) : null;
+    return {kids: ids.filter(x => x !== p && (under(p, x, /[-_]/) || (stem && under(stem, x, '.')))), loose: true}; };
+  const parents = new Map(ids.map(p => [p, rel(p)]).filter(([, r]) => r.kids.length)), gone = new Set();
+  for (const [p, {kids: all2, loose}] of parents) {
+    const kids = all2.filter(x => !parents.has(x)), P = out.rows.filter(r => nid(r.ln) === p), K = out.rows.filter(r => kids.includes(nid(r.ln)));
+    const a = [sum(P, r => r[A]), sum(P, r => r.fee)], b = [sum(K, r => r[A]), sum(K, r => r.fee)], ok = [ties(a[0], b[0], K.length, thousands(out.rows, A)), ties(a[1], b[1], K.length, thousands(out.rows, 'fee'))];
+    if (ok[0] && ok[1]) { gone.add(p); out.warnings.push({table: T, row: P[0].row, msg: `Line ${p} ${near(a[0], a[1], b[0], b[1], `the sum of line${kids.length > 1 ? 's' : ''} ${joinAnd(kids)} under it`)}, so its rows were left out.`}); }
+    else if (!loose) out.errors.push({table: T, row: P[0].row, col: head[idx.line], msg: `Line ${p} has line${kids.length > 1 ? 's' : ''} ${joinAnd(kids)} under it but is not their sum: ${[A, 'fee'].filter((f, i) => !ok[i]).map((f, i) => `its ${f} is ${fm(a[f === A ? 0 : 1])} and theirs add up to ${fm(b[f === A ? 0 : 1])}`).join('; ')}.`,
+      fix: `If line ${p} is a rollup of the lines under it, remove its rows. If line ${p} is the whole figure and the lines under it are part of it, remove their rows. If they are separate lines, give them ids that do not start with ${p}.`});
+  }
+  out.rows = out.rows.filter(r => !gone.has(nid(r.ln)));
+  // A money column that never falls over six or more months and at least doubles may be running totals pasted as monthly amounts.
+  for (const k of [A, ...(out.has.fee ? ['fee'] : [])]) {
+    const by = new Map();
+    for (const r of out.rows) by.set(r.month, (by.get(r.month) || 0) + r[k]);
+    const ms = [...by.keys()].sort((a, b) => a - b), v = ms.map(m => by.get(m));
+    if (ms.length >= 6 && v[0] > 0 && v.every((x, i) => !i || x >= v[i - 1]) && v[v.length - 1] >= 2 * v[0])
+      out.warnings.push({table: T, col: head[idx[k]], msg: `The ${k} never falls across the ${ms.length} months from ${monthLabel(ms[0])} to ${monthLabel(ms[ms.length - 1])}. If these are running totals, paste the amount for each ${kind === 'funding' ? 'action' : 'month'} instead.`});
   }
   if (!out.errors.length && !out.rows.length && kind !== 'forecast') return fail('No usable rows were found.', 'Add at least one row under the header.');
   return out;
@@ -414,7 +506,7 @@ function readFacts(text) {
     else if (key === 'funding') {
       const n = norm(v), t = /^(incremental|incrementally|incrementallyfunded|incremented|lof|limitationoffunds)$/.test(n) ? 'incremental' : /^(full|fully|fullyfunded|loc|limitationofcost)$/.test(n) ? 'full' : null;
       if (t) f.funding = t; else bad('Use incremental or full.');
-    } else if (MONEY_FACTS.includes(key)) { const m = readMoney(v); if (m.msg) bad(m.fix, m.msg); else if (m.v == null) bad(`Enter a dollar amount, such as ${key},10400000.`); else f[key] = m.v; }
+    } else if (MONEY_FACTS.includes(key)) { const m = readMoney(v); if (m.rounded) out.warnings.push({table: T, row: r.line, msg: roundedNote(1)}); if (m.msg) bad(m.fix, m.msg); else if (m.v == null) bad(`Enter a dollar amount, such as ${key},10400000.`); else f[key] = m.v; }
     else { const x = parseNumber(v); if (x == null || Number.isNaN(x)) bad(key === 'notice_days' ? 'Enter a whole number of days, such as notice_days,60.' : 'Enter a percent, such as notice_percent,75.'); else f[key] = x; }
   }
   for (const k of ['estimated_cost', 'pop_end', 'funding']) if (!(k in f) && !(k in at)) err(null, null, `Missing field: ${k}.`, `Add a row ${k},${{estimated_cost: '10400000', pop_end: '09/30/2027', funding: 'incremental'}[k]}.`);
@@ -491,54 +583,54 @@ function readWhatIf(date, amount) {
   return out;
 }
 
-// ---------- which rows are the invented sample ----------
+// ---------- which boxes are the invented sample ----------
 const SAMPLE_WHATIF = {wd: '01/15/2027', wa: '1,500,000'};
 const KEYS = ['facts', 'funding', 'actuals', 'forecast'];
 const PART = {facts: 'Contract facts', funding: 'Funding actions', actuals: 'Actual cost', forecast: 'Forecast', whatif: 'the what-if'};
-const rowKey = r => { const c = [...r.cells]; while (c.length && c[c.length - 1] === '') c.pop(); return c.join('\u0001'); };
 const dataRows = (k, text) => { const rows = parseTable(text).rows; return k !== 'facts' ? rows.slice(1) : rows.length && factsHead(rows[0]) ? rows.slice(1) : rows; };
-let invented = null;
-// Each data row with invented: true when its cells, trimmed, equal a row of the sample or the template for that box.
-// Facts describe one contract, so the contract row decides: a box naming another contract holds no invented row,
-// and without a contract row only the money rows (estimated_cost, fee, total_value) can be invented.
-function markRows(k, text) {
-  invented = invented || Object.fromEntries(KEYS.map(b => [b, new Set([SAMPLES[b], TEMPLATES[b]].flatMap(t => dataRows(b, t)).map(rowKey))]));
-  const rows = dataRows(k, text), set = invented[k];
-  let is = r => set.has(rowKey(r));
+// A box as read values, so 2800000 and "2,800,000", or 10/1/2025 and 10/01/2025, compare equal. box: the whole box;
+// rows: the rows that carry figures (every table row; in facts the contract and money rows); of: data rows. null: blank or unreadable.
+function boxValues(k, text) {
+  if (!String(text || '').trim()) return null;
   if (k === 'facts') {
-    const c = rows.find(r => factKey(r.cells[0]) === 'contract');
-    if (c) { if (!set.has(rowKey(c))) is = () => false; } else is = r => MONEY_FACTS.includes(factKey(r.cells[0])) && set.has(rowKey(r));
+    const F = readFacts(text);
+    if (F.errors.length) return null;
+    const all = dataRows(k, text), fig = all.filter(r => ['contract', ...MONEY_FACTS].includes(factKey(r.cells[0])));
+    return {box: JSON.stringify(Object.entries(F.facts).sort()), rows: fig.map(r => `${factKey(r.cells[0])}=${factKey(r.cells[0]) === 'contract' ? r.cells[1] : readMoney(r.cells[1]).v}`), of: all.length};
   }
-  return rows.map(r => ({...r, invented: is(r)}));
+  const t = readTable(k, text);
+  if (t.errors.length || !t.rows.length) return null;
+  const rows = t.rows.map(r => JSON.stringify([r.day != null ? r.day : r.month, r[SCHEMA[k].amt], r.fee, r.ln]));
+  return {box: JSON.stringify([...rows].sort()), rows, of: rows.length};
 }
-// mode: sample (every row and the what-if invented), own (none) or mixed. boxes: each box holding invented rows, with counts.
+let REF = null;
+// A box is the invented sample only when the whole box equals the sample or the template by value. Anything else is the user's.
+// matches: the user's boxes holding rows equal to sample or template rows, with counts.
 function sampleState(texts, wd, wa) {
+  REF = REF || Object.fromEntries(KEYS.map(k => [k, [SAMPLES[k], TEMPLATES[k]].map(t => boxValues(k, t))]));
   wd = String(wd || '').trim(); wa = String(wa || '').trim();
-  const wiSample = wd === SAMPLE_WHATIF.wd && wa === SAMPLE_WHATIF.wa, wiOwn = !!(wd || wa) && !wiSample;
-  let mine = wiOwn ? 1 : 0, fake = wiSample ? 1 : 0;
-  const boxes = [];
+  const wiSample = wd === SAMPLE_WHATIF.wd && wa === SAMPLE_WHATIF.wa, boxes = [], matches = [];
+  let own = (wd || wa) && !wiSample ? 1 : 0;
   for (const k of KEYS) {
-    const rows = markRows(k, texts[k] || ''), n = rows.filter(r => r.invented).length;
-    fake += n; mine += rows.length - n;
-    if (n) boxes.push({k, name: PART[k], n, of: rows.length});
+    const v = boxValues(k, texts[k]);
+    if (!v) { if (String(texts[k] || '').trim()) own++; continue; }
+    if (REF[k].some(x => x.box === v.box)) { boxes.push({k, name: PART[k]}); continue; }
+    own++;
+    const set = new Set(REF[k].flatMap(x => x.rows)), n = v.rows.filter(x => set.has(x)).length;
+    if (n) matches.push({k, name: PART[k], n, of: v.of});
   }
-  const lines = [...boxes.map(b => `${b.name}: ${b.n} of ${b.of} row${b.of === 1 ? ' is' : 's are'} invented sample row${b.of === 1 ? '' : 's'}`), ...(wiSample ? ['The what-if is the sample’s'] : [])];
-  const names = [...boxes.map(b => `${b.name} (${b.n} of ${b.of} row${b.of === 1 ? '' : 's'})`), ...(wiSample ? [PART.whatif] : [])];
-  return {mode: !fake ? 'own' : !mine ? 'sample' : 'mixed', boxes, whatif: wiSample, lines, names};
+  const fake = boxes.length + (wiSample ? 1 : 0);
+  return {mode: !fake ? 'own' : !own ? 'sample' : 'mixed', boxes, whatif: wiSample, matches,
+    lines: [...boxes.map(b => `${b.name} is the invented sample`), ...(wiSample ? ['The what-if is the sample’s'] : [])],
+    names: [...boxes.map(b => b.name), ...(wiSample ? [PART.whatif] : [])]};
 }
-const sampleNote = st => st.mode === 'sample' ? 'Sample data, invented. Not real figures.' : st.mode === 'mixed' ? `Includes invented sample data: ${joinAnd(st.names)}. Not real figures.` : '';
-// Remove exactly the invented rows, and a sample what-if. A box left with no data row is emptied, header and all.
+const sampleNote = st => [st.mode === 'sample' ? 'Sample data, invented. Not real figures.' : st.mode === 'mixed' ? `Includes invented sample data: ${joinAnd(st.names)}. Not real figures.` : '',
+  st.matches.length ? `Some rows equal rows of the invented sample: ${joinAnd(st.matches.map(m => `${m.name}, ${m.n} of ${m.of} row${m.of === 1 ? '' : 's'}`))}. Check that they are your figures.` : ''].filter(Boolean).join(' ');
+// Empty each box that is the invented sample, and a sample what-if. The user's boxes are never touched.
 function clearSample(texts, wd, wa) {
-  const out = {};
-  for (const k of KEYS) {
-    const text = String(texts[k] || ''), rows = markRows(k, text), drop = rows.filter(r => r.invented);
-    if (!drop.length) { out[k] = text; continue; }
-    if (drop.length === rows.length) { out[k] = ''; continue; }
-    const gone = new Set(drop.flatMap(r => Array.from({length: r.end - r.line + 1}, (_, i) => r.line + i)));
-    out[k] = text.replace(/\r\n?/g, '\n').split('\n').filter((_, i) => !gone.has(i + 1)).join('\n');
-  }
-  const wiSample = String(wd || '').trim() === SAMPLE_WHATIF.wd && String(wa || '').trim() === SAMPLE_WHATIF.wa;
-  return {texts: out, wd: wiSample ? '' : wd, wa: wiSample ? '' : wa};
+  const st = sampleState(texts, wd, wa), out = {...texts};
+  for (const b of st.boxes) out[b.k] = '';
+  return {texts: out, wd: st.whatif ? '' : wd, wa: st.whatif ? '' : wa};
 }
 
 // ---------- the arithmetic ----------
@@ -841,7 +933,7 @@ forecast: `month,line,cost,fee
 };
 
 return {parseNumber, readMoney, parseTable, parseDate, parseMonth, readTable, readFacts, readAll, readWhatIf, analyze, whatIf, byLine, windowCost, monthLabel, dateLabel, monthEnd, ym, dim,
-  esc, joinAnd, money, cents, fmt, shown, shownAs, pct, compact, clause, noticeCalc, verdict, tiles, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, draftHTML, sampleState, sampleNote, clearSample, markRows, twoWay,
+  esc, joinAnd, money, cents, fmt, shown, shownAs, pct, compact, clause, noticeCalc, verdict, tiles, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, draftHTML, sampleState, sampleNote, clearSample, twoWay, monthList,
   mark, monthsHTML, linesHTML, chartSVG, exportSVG, safeCell, toTSV, toCSV, monthRows, SAMPLES, SAMPLE_WHATIF, TEMPLATES, BASES, BASIS, PART};
 })();
 if (typeof module !== 'undefined') module.exports = HeadroomCore;
@@ -960,12 +1052,12 @@ function paint() {
     : `For reference only: projected cost through ${C.dateLabel(f.pop_end.day)} under ${C.BASIS[r.basis] || 'actuals only'} is ${M$(q(r.eac))}${r.lof ? `, ${M$(Math.abs(q(q(r.eac) - q(n.allot))))} ${q(r.eac) >= q(n.allot) ? 'more' : 'less'} than is allotted for cost now` : ''}.`;
   const tile = (label, val, sub) => `<div class="kpi"><span>${esc(label)}</span><b>${val}</b>${sub ? `<i>${esc(sub)}</i>` : ''}</div>`;
   const B = r.basis && r.bases[r.basis], soon = B && B.runOut != null && B.runOut < r.popEnd;
-  const lead = !B ? 'No burn is available to project from.' : B.runOut == null ? `under ${C.BASIS[r.basis]}, with ${M$(B.end.remaining)} left at ${C.monthLabel(r.end)}.` : `under ${C.BASIS[r.basis]}${soon ? `, ${r.popEnd - B.runOut} month${r.popEnd - B.runOut === 1 ? '' : 's'} before the period of performance ends` : ''}.`;
+  const lead = !B ? 'No burn is available to project from.' : B.runOut == null ? `under ${C.BASIS[r.basis]}, with ${M$(C.shown(r, B.end).remaining)} left at ${C.monthLabel(r.end)}.` : `under ${C.BASIS[r.basis]}${soon ? `, ${r.popEnd - B.runOut} month${r.popEnd - B.runOut === 1 ? '' : 's'} before the period of performance ends` : ''}.`;
   const runRow = b => { const t = C.runOutText(r, b); return `<tr><td>${esc(C.BASIS[b].replace(/^the /, '').replace(/^./, c => c.toUpperCase()))}</td><td>${r.bases[b] ? M$(r.burn[b]) : '–'}</td><td class="l">${t ? esc(t.replace(/^Funds /, '').replace(/^./, c => c.toUpperCase())) : `Needs ${b === 'forecast' ? 'a forecast' : `${b === 't3' ? 3 : 6} months of actuals`}`}</td></tr>`; };
   const lt = v.lines && C.linesHTML(v.lines, r, v.rd.d);
   const who = st.mode === 'sample' ? 'Sample data, invented' : st.mode === 'mixed' ? 'Includes invented sample data' : 'Your data';
   $('#out').innerHTML = `
-  ${st.mode === 'mixed' ? `<section class="band tight" style="padding-top:clamp(20px,3vw,40px)"><div class="wrap"><div class="msg" role="status" style="margin:0"><b>Includes invented sample data.</b><ul>${st.lines.map(l => `<li>${esc(l)}.</li>`).join('')}</ul><span>The figures below include ${st.lines.length > 1 ? 'them' : 'it'}. Clearing removes only those rows; what you typed stays.</span><div class="tools"><button class="btn primary" type="button" data-act="clearsample">Clear the sample parts and rebuild</button></div></div></div></section>` : ''}
+  ${st.mode === 'mixed' || st.matches.length ? `<section class="band tight" style="padding-top:clamp(20px,3vw,40px)"><div class="wrap"><div class="msg" role="status" style="margin:0">${st.mode === 'mixed' ? `<b>Includes invented sample data.</b><ul>${st.lines.map(l => `<li>${esc(l)}.</li>`).join('')}</ul><span>The figures below include ${st.lines.length > 1 ? 'them' : 'it'}. Clearing empties only those; your own boxes stay as typed.</span>` : ''}${st.matches.length ? `<b>Some rows equal rows of the invented sample.</b><ul>${st.matches.map(m => `<li>${esc(`${m.name}: ${m.n} of ${m.of} row${m.of === 1 ? '' : 's'}`)}.</li>`).join('')}</ul><span>Check that they are your figures. They are counted as your data.</span>` : ''}${st.mode === 'mixed' ? '<div class="tools"><button class="btn primary" type="button" data-act="clearsample">Clear the sample parts and rebuild</button></div>' : ''}</div></div></section>` : ''}
   <section class="band"><div class="wrap hero">
     <div class="slab">
       <div class="who">${esc(who)} · ${esc(f.contract || 'Contract')} · ${f.funding === 'incremental' ? 'incrementally funded' : 'fully funded'}</div>
@@ -978,7 +1070,7 @@ function paint() {
         ${tile('Funds remaining', T.remaining, '')}
         ${tile('Percent expended', C.pct(n.funded ? n.spend / n.funded : null), 'spent ÷ funded')}
         ${tile('Monthly burn', T.burn, r.basis ? C.BASIS[r.basis].replace(/^the /, '') : 'none')}
-        ${tile(`${pc}% notice line`, k.line, `test amount ${k.test}`)}
+        ${r.missing.length ? tile('Notice test', 'Cannot be run', `no forecast for ${C.monthList(r.missing)}`) : tile(`${pc}% notice line`, k.line, `test amount ${k.test}`)}
       </div>
     </div>
     <div class="pane">
@@ -997,10 +1089,11 @@ function paint() {
   </div></section>
   <section class="band tight"><div class="wrap two">
     <div class="pane"><h2>Notice test, ${esc(C.clause(r)).replace(/FAR [\d.-]+/, m => `<span style="white-space:nowrap">${m}</span>`)}</h2>
-      <dl class="calc">
+      <dl class="calc">${r.missing.length ? `
+        <dt class="sum">Test amount, ${esc(C.dateLabel(r.winStart))} to ${esc(C.dateLabel(r.winEnd))}</dt><dd class="sum">Cannot be run</dd>` : `
         <dt>Cost to date, through ${esc(C.dateLabel(C.monthEnd(r.last)))}</dt><dd>${k.cost}</dd>
         <dt>+ cost expected ${esc(C.dateLabel(r.winStart))} to ${esc(C.dateLabel(r.winEnd))} (${r.N} days)</dt><dd>${k.window}</dd>
-        <dt class="sum">= Test amount</dt><dd class="sum">${k.test}</dd>
+        <dt class="sum">= Test amount</dt><dd class="sum">${k.test}</dd>`}
         <dt>${r.lof ? 'Allotted for cost (funding less fee portions)' : 'Estimated cost, exclusive of fee'}</dt><dd>${k.base}</dd>
         <dt>× ${pc}% = notice line</dt><dd>${k.line}</dd>
       </dl>
