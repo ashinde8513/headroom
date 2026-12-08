@@ -1,0 +1,106 @@
+# Headroom
+
+Contract funding and burn for cost-type government contracts, in one HTML file.
+
+Headroom is for the program finance analyst who has to answer two questions before the monthly review: how long does the money last, and is the funding notice line close? Paste four small tables (contract facts, funding actions, monthly actual cost and an optional monthly forecast) and it returns:
+
+- a chart of funded value against cumulative spend, with the projection after the last actual month;
+- funds remaining and percent expended;
+- the run-out month under the forecast and under the trailing 3-month and 6-month averages;
+- the 75 percent notice test for the clause that applies (Limitation of Funds for an incrementally funded contract, Limitation of Cost for a fully funded one), with the arithmetic shown and the first month-end at which the test is met;
+- a what-if that adds one planned funding action and shows the new run-out and the new notice line;
+- a per-line view when the tables carry a line column;
+- a draft notice with the numbers filled in and every judgment left as a bracketed blank;
+- commentary built only from the numbers, and a month-by-month table for Excel.
+
+**It does arithmetic. It is not contract or legal advice, and it does not decide whether a notice is due. The clauses in your contract govern.**
+
+There is no build step, no dependency, no account and no network request.
+
+## Run it
+
+Open `index.html` in a browser. It works from a double-click (`file://`), from any static host, and with the network disconnected. It opens with an invented sample. Read [Using this with work data](#using-this-with-work-data) before you paste anything of your own.
+
+1. Paste each table into its box, or drop a CSV file on the box. The first row is the header.
+2. Pick the burn after the last actual month: the forecast, or a trailing 3-month or 6-month average.
+3. Optionally type a planned funding action (date and amount) to see the what-if.
+4. Read the headline, check the notice test, copy the commentary or the draft notice, and copy the monthly table for Excel.
+
+`samples/` holds the sample and a template for each of the four tables.
+
+## Inputs
+
+| Table | Columns | Notes |
+|---|---|---|
+| Contract facts | `field,value` rows: `contract`, `estimated_cost`, `fee`, `total_value`, `pop_end`, `funding`, and optionally `funded_through`, `notice_days`, `notice_percent` | `estimated_cost`, `pop_end` and `funding` (`incremental` or `full`) are required. `fee` defaults to 0, `total_value` to cost plus fee, `notice_days` to 60 and `notice_percent` to 75. |
+| Funding actions | `date`, `amount`, optional `line`, optional `fee` | `fee` is the part of the action set aside for fee. A negative amount is a deobligation. |
+| Monthly actual cost | `month`, `cost`, optional `fee`, optional `line` | Several rows for one month are added up. A missing month counts as zero, and the page says so. |
+| Monthly forecast | `month`, `cost`, optional `fee`, optional `line` | Optional. Rows on or before the last actual month, or after the end of the period of performance, are left out with a note. |
+
+Dates are `MM/DD/YYYY` (an ISO date such as `2027-03-15` also works). Months are `MM/YYYY`, `Jan 2027`, `January 2027`, `Jan-27` or a full date. A date such as `13/01/2027` is refused as day-first. Numbers are read in US format: `$`, thousands commas, `(1,234)` negatives and `-` for zero are read, and a decimal comma such as `1,5` is refused. Header names are matched loosely (`CLIN` counts as `line`, `obligated` as `amount`). A row whose date or month cell starts with Total is left out, and the page says so.
+
+Every refusal names the table, the row, the column and the fix.
+
+## How each number is built
+
+- **Spent** = cost + fee to date. **Funded** at a month = the sum of funding actions dated on or before that month's end. **Remaining** = funded − spent. **Percent expended** = spent ÷ funded.
+- **Projection.** After the last actual month, each month's cost and fee come from the forecast, or from the average of the last 3 or 6 calendar months of actuals (missing months count as zero), up to the end of the period of performance. Nothing is projected after it.
+- **Run-out month** = the first month, from the last actual month on, whose cumulative spend reaches the funded amount at that month. If it is the last actual month itself, the page says funds ran out by then. If no month reaches it, funds last past the end of the period.
+- **The next 60 days** start the day after a month's end. A month partly inside the window counts its share of days: from March 31, April counts in full (30 days) and 30 of May's 31 days count 30/31 of May's cost.
+- **Notice test** at each month-end = cost to date + cost in the next N days (N = `notice_days`, 60 by default). Fee is not counted. The test is met when that is more than the line.
+  - Limitation of Funds (`funding,incremental`): line = `notice_percent` × the amount allotted for cost at that month-end, which is the funding actions less their fee portions.
+  - Limitation of Cost (`funding,full`): line = `notice_percent` × `estimated_cost`.
+- **First month met.** When the test is met at the last actual month, the page gives the month the current run of met months began. When it is not met, it gives the next month-end, under the chosen burn, at which it is met.
+- **Paragraph (d)** of Limitation of Funds: when `funded_through` is given, the date sixty days before it.
+- **What-if** adds the planned action as funding allotted for cost on its date and runs everything again. The page reports the new run-out and, for Limitation of Funds, the notice line from the later of that month and the last actual month, and the next month-end the test is met.
+- **Per line**: each line is run on its own funding and actuals, with the contract's calendar. Run-out by line under the forecast needs a forecast with a line column; otherwise pick a trailing average.
+
+The draft notice fills in the as-of date, cost to date, the window dates and cost, the test amount, the base and the line. The contract number, contractor name, Contracting Officer, the amount of additional funds or the revised estimate, its basis and timing, and the signature are left as bracketed blanks.
+
+## The clauses this is built on
+
+Read at acquisition.gov on 2026-12-07.
+
+- **FAR 52.232-22, Limitation of Funds (Apr 1984)**, paragraph (c): "The Contractor shall notify the Contracting Officer in writing whenever it has reason to believe that the costs it expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of (1) the total amount so far allotted to the contract by the Government or, (2) if this is a cost-sharing contract, the amount then allotted to the contract by the Government plus the Contractor's corresponding share." Paragraph (b) contemplates that the Government will allot funds incrementally "up to the full estimated cost to the Government specified in the Schedule, exclusive of any fee." Paragraph (d) asks for notice of additional funds needed sixty days before the end of the period specified in the Schedule.
+- **FAR 52.232-20, Limitation of Cost (Apr 1984)**, paragraph (b): notice whenever "(1) The costs the Contractor expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of the estimated cost specified in the Schedule; or (2) The total cost for the performance of this contract, exclusive of any fee, will be either greater or substantially less than had been previously estimated." Paragraph (a) states the estimated cost exclusive of any fee.
+- **FAR 32.706-2** prescribes 52.232-20 for a fully funded and 52.232-22 for an incrementally funded cost-reimbursement contract. The prescriptions allow the 60-day period to vary from 30 to 90 days and the 75 percent from 75 to 85 percent, so the page accepts `notice_days` from 30 to 90 and `notice_percent` from 75 to 85 and refuses anything else.
+
+## Tests
+
+```bash
+node --test
+```
+
+Run it from the repository root. It needs only Node; nothing is installed. `tests/headroom.test.js` loads the calculation block out of `index.html` and checks, on hand-built fixtures with the working in the comments: the 60-day window by days, the Limitation of Funds and Limitation of Cost tests month by month, the first month met, run-out under each basis, fee in spend but not in the test, a mid-month funding action, the what-if, per-line results, varied days and percent, the paragraph (d) date, the draft notice text, every refusal with its table, row, column and fix, the warnings, the sample, and export escaping. GitHub Actions runs the same command on every push.
+
+## Limits
+
+- The 75 percent test is arithmetic on the numbers given. "Has reason to believe" is a judgment the page does not make.
+- Cost-sharing contracts (the second branch of Limitation of Funds paragraph (c)) are not handled: the contractor's share is not added to the allotment.
+- Allotments are read from funding actions. If an action's amount includes fee and no `fee` column is given, the allotment for cost is overstated, and the page warns when the facts carry a fee.
+- The what-if action is read as allotted for cost, with no fee portion.
+- Paragraph (d) uses sixty days as the clause text says; `notice_days` changes only the paragraph (c) or (b)(1) window.
+- Limitation of Cost paragraph (b)(2) is shown as projected cost against the estimated cost. Whether that is "substantially less" is left to you.
+- The forecast is used as given. Months it does not cover count as zero.
+- Run-out is reported by month, not by day.
+- The month that holds the end of the period of performance is projected in full, even when the period ends mid-month.
+- Workbooks and semicolon-separated files are not read. Paste the cells or save the sheet as CSV.
+
+## Using this with work data
+
+The page runs entirely in the browser tab. It has no code that sends data anywhere, its Content-Security-Policy line blocks network requests, and it keeps data in memory only, so the numbers are gone when the tab closes. You can check this by reading the source, or by disconnecting from the network and using it.
+
+That describes the page. It does not settle whether you may use it at work. Your employer's rules decide where contract and program financials may be loaded and which tools are approved, and those rules apply to a local HTML file as much as to a website. Get approval before you use Headroom on real contract or program data.
+
+Every sample in this repository is invented: the Dunlin-2 ground segment contract, its lines 0001 and 0002 and all of its numbers are made up, and any likeness to a real contract or program is unintended.
+
+## Layout
+
+```
+index.html                 the page: styles, calculation block, interface
+tests/headroom.test.js     node:test suite
+samples/                   the sample and a template for each of the four tables
+.github/workflows/test.yml runs node --test
+```
+
+MIT License. © 2026 Resonance Ventures LLC.

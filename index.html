@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Headroom contract funding and burn</title>
+<style>
+/* VOICE work: a program finance analyst checking funding before the monthly review
+   IDEA how long the money lasts, and whether the funding notice line is near, from four small tables
+   PICTURE one line chart: funded value as a step, spend climbing toward it, the month they meet marked
+   COLOUR white, ink #101418, one mint slab #bfe6d6 behind the headline, violet spend, red run-out, slate
+   TYPE Manrope where installed, system UI otherwise; no font is loaded
+   LAYOUT top bar; settings row; headline slab left + chart right; notice test beside run-out; commentary beside draft notice; tables; your data; method. Stacks under 900px */
+:root{--bg:#fff;--ink:#101418;--slate:#56606c;--rule:#e3e6ea;--panel:#f6f7f9;--slab:#bfe6d6;--slabink:#101418;--red:#c9302c;--amber:#9a6200;--green:#12805c;--redwash:#fbe7e6;--violet:#6f56d9}
+@supports (color:light-dark(#000,#fff)){:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#eef0f3);--slate:light-dark(#56606c,#a3acb8);--rule:light-dark(#e3e6ea,#2a3038);--panel:light-dark(#f6f7f9,#171c22);--slab:light-dark(#bfe6d6,#a6d3c1);--red:light-dark(#c9302c,#ea6350);--amber:light-dark(#9a6200,#e2a83a);--green:light-dark(#12805c,#2fa58f);--redwash:light-dark(#fbe7e6,#3a1f1f);--violet:light-dark(#6f56d9,#bfb0f0)}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,40px);padding-inline:max(5vw,16px)}
+.tight{padding-top:0}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{line-height:1.1;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-size:22px;font-weight:800;margin-bottom:12px}
+h3{font-size:15px;font-weight:800}
+p{margin:0}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.vh{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.top{border-bottom:1px solid var(--rule);padding-block:14px}
+.top .wrap{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
+.mark{font-weight:800;font-size:20px;letter-spacing:-.02em;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mark small{font-weight:500;font-size:14px;color:var(--slate);letter-spacing:0}
+.acts{margin-left:auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.priv{font-size:13px;color:var(--slate);display:flex;gap:6px;align-items:center}
+.btn{min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--rule);background:var(--bg);font-weight:700;font-size:15px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.btn:hover{background:var(--panel)}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.primary:hover{background:var(--ink);opacity:.88}
+.set{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:flex-end}
+#setd>summary{display:none;min-height:44px;align-items:center;gap:10px;font-weight:700;cursor:pointer}
+#setd>summary::-webkit-details-marker{display:none}
+#setd>summary::before{content:"";border-left:6px solid var(--slate);border-top:5px solid transparent;border-bottom:5px solid transparent;transition:transform .15s}
+#setd[open]>summary::before{transform:rotate(90deg)}
+#setd[open]>summary{margin-bottom:8px}
+.f{display:flex;flex-direction:column;gap:6px}
+.f>label,.f>.lab,.box>label{font-size:13px;font-weight:500;color:var(--slate)}
+.f input,textarea{padding:10px 12px;border:1px solid var(--rule);border-radius:10px;background:var(--panel);min-height:44px;font-size:16px}
+.pair{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--slate);flex-wrap:wrap}
+.pair input{width:9.5em}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:10px;overflow:hidden;background:var(--panel)}
+.seg label{position:relative;display:flex;flex:1 1 auto}
+.seg input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.seg span{min-height:44px;padding:8px 14px;display:flex;align-items:center;font-size:15px;font-weight:700;width:100%}
+.seg input:checked+span{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+span{outline:2px solid var(--ink);outline-offset:-4px}
+.seg input:checked:focus-visible+span{outline-color:var(--bg)}
+.seg input:disabled+span{opacity:.45}
+.seg input:disabled{cursor:not-allowed}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px;align-items:stretch}
+.slab{background:var(--slab);color:var(--slabink);border-radius:16px;padding:clamp(20px,3vw,32px);display:flex;flex-direction:column;gap:16px}
+.slab .who{font-size:14px;font-weight:700;opacity:.75}
+.slab h1{font-size:clamp(28px,3.4vw,42px);font-weight:800}
+.slab .lead{font-size:16px;font-weight:500}
+.tone{display:inline-flex;align-self:flex-start;gap:8px;align-items:center;font-weight:800;font-size:15px;background:rgba(255,255,255,.55);padding:6px 12px;border-radius:999px}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:auto}
+.kpi{background:rgba(255,255,255,.55);border-radius:10px;padding:10px 12px}
+.kpi>span{display:block;font-size:13px;font-weight:500}
+.kpi b{display:block;font-size:26px;font-weight:800;line-height:1.2;white-space:nowrap;font-variant-numeric:tabular-nums}
+.kpi i{display:block;font-style:normal;font-size:13px;overflow-wrap:anywhere}
+.dn{color:#8f1d1a}.up{color:#14562f}
+.pane{border:1px solid var(--rule);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.sub{font-size:13px;color:var(--slate)}
+.fig{position:relative;outline:none}
+.fig:focus-visible{outline:2px solid var(--ink);outline-offset:4px;border-radius:6px}
+.fig>svg{display:block;width:100%;height:auto;overflow:visible}
+.fig text{font:12.5px Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:var(--slate);paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round;font-variant-numeric:tabular-nums}
+.fig text.v{font-weight:800;fill:var(--red)}
+.tip{position:absolute;z-index:3;pointer-events:none;background:var(--ink);color:var(--bg);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.35;max-width:240px;box-shadow:0 6px 18px rgba(0,0,0,.18);font-variant-numeric:tabular-nums}
+.tip b{display:block;font-size:15px;font-weight:800}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--slate);margin:0;padding:0;list-style:none}
+.legend li{display:flex;gap:6px;align-items:center}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.cmt{display:grid;gap:10px;max-width:65ch;font-size:17px}
+.calc{margin:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;font-size:15px;font-variant-numeric:tabular-nums}
+.calc dt{color:var(--slate)}
+.calc dd{margin:0;text-align:right;font-weight:700;white-space:nowrap}
+.calc .sum{border-top:1px solid var(--rule);padding-top:6px}
+.verdict{font-size:17px;font-weight:800;display:flex;gap:8px;align-items:baseline}
+.draft{white-space:pre-wrap;font-size:15px;line-height:1.6;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:14px 16px;max-width:72ch}
+.draft mark{background:none;color:var(--amber);font-weight:700}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:middle}
+th:first-child,td:first-child,th.l,td.l{text-align:left}
+th{font-weight:700;color:var(--slate);font-size:13px}
+.scroll{overflow-x:auto}
+.scroll th:first-child,.scroll td:first-child{position:sticky;left:0;background:var(--bg);z-index:1}
+tr.proj td{color:var(--slate)}
+tr.tot td{font-weight:800}
+.st{display:inline-flex;gap:6px;align-items:center}
+.st i{font-style:normal;font-weight:800}
+.g{color:var(--green)}.r{color:var(--red)}.n{color:var(--slate)}
+::placeholder{color:var(--slate);opacity:1}
+.msg{border:1px solid var(--rule);border-left:4px solid var(--amber);border-radius:10px;padding:10px 14px;font-size:14px;display:grid;gap:4px;margin-top:10px}
+.msg.bad{border-left-color:var(--red);background:var(--redwash)}
+.msg.ok{border-left-color:var(--green)}
+.msg ul,.err ul{margin:0;padding-left:20px;display:grid;gap:4px}
+.msg summary{cursor:pointer;min-height:24px}
+.err{border:1px solid var(--rule);border-left:6px solid var(--red);border-radius:14px;padding:clamp(16px,3vw,28px);display:grid;gap:12px}
+.err h1{font-size:clamp(24px,3vw,34px);font-weight:800}
+.boxes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.box{display:flex;flex-direction:column;gap:6px}
+.box>label{display:block}
+.box .sub{margin-bottom:2px}
+.box.over textarea{outline:2px dashed var(--ink);outline-offset:2px}
+.box .btn{align-self:flex-start}
+textarea{display:block;width:100%;min-height:180px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;overflow:auto;resize:vertical;tab-size:14}
+.method{color:var(--slate);font-size:14px;border-top:1px solid var(--rule)}
+.method .wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(17em,1fr));gap:20px 32px}
+.method h3{color:var(--ink);margin-bottom:6px}
+.method p{margin:0 0 6px}
+.method q{font-style:italic}
+[hidden]{display:none!important}
+@media(max-width:900px){.hero,.two,.boxes{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){#setd>summary{display:flex}.set-band{padding-block:8px}.acts{margin-left:0;width:100%}.acts .btn{flex:1;justify-content:center}table{font-size:13px}th,td{padding:6px}textarea{font-size:16px}.kpi b{font-size:21px}.pair input{width:8em}.cmt{font-size:16px}}
+@media(max-width:360px){.kpi b{font-size:21px}.kpis{grid-template-columns:minmax(0,1fr)}}
+/* On a phone the main button floats in thumb reach; a very short window keeps it in the header. */
+@media(max-width:600px) and (min-height:480px){.acts .btn.primary{position:fixed;left:16px;right:16px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:4;box-shadow:0 8px 24px rgba(0,0,0,.28)}html{scroll-padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}body{padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}.atdata .acts .btn.primary{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{.acts,.set-band,#data,.tools,.tip{display:none!important}.band{padding:10px 0}.slab,.kpi,.tone{-webkit-print-color-adjust:exact;print-color-adjust:exact}.scroll{overflow:visible}.pane,.slab{break-inside:avoid}h2,h3{break-after:avoid}table{font-size:10.5px}th,td{padding:4px 5px}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="wrap">
+  <div class="mark"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M3 26V12h9V7h9v5h8v14" fill="none" stroke="var(--ink)" stroke-width="2.6" stroke-linejoin="round"/><path d="M3 28L29 9" stroke="var(--violet)" stroke-width="2.6" stroke-linecap="round"/></svg>Headroom <small>Contract funding and burn for cost-type contracts</small></div>
+  <div class="acts">
+    <span class="priv"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Runs in this tab. Nothing is uploaded.</span>
+    <button class="btn primary" type="button" data-act="go">Use your data</button>
+  </div>
+</div></header>
+
+<main>
+<section class="band set-band" aria-label="Settings"><div class="wrap"><details id="setd" open><summary>Settings</summary><div class="set" id="set">
+  <div class="f"><span class="lab" id="lBasis">Burn after the last actual month</span><div class="seg" role="radiogroup" aria-labelledby="lBasis">
+    <label><input type="radio" name="basis" id="bF" value="forecast"><span>Forecast</span></label><label><input type="radio" name="basis" id="b3" value="t3"><span>Trailing 3-month average</span></label><label><input type="radio" name="basis" id="b6" value="t6"><span>Trailing 6-month average</span></label></div></div>
+  <div class="f"><label for="wd">What-if: planned funding action on</label><div class="pair"><input id="wd" inputmode="numeric" autocomplete="off" placeholder="MM/DD/YYYY"><span>for</span><input id="wa" inputmode="decimal" autocomplete="off" placeholder="1,500,000" aria-label="Planned funding amount in dollars"></div></div>
+  <div class="f"><span class="lab" aria-hidden="true">&nbsp;</span><button class="btn" type="button" data-act="clearwhatif">Clear the what-if</button></div>
+</div></details></div></section>
+
+<div id="out"></div>
+
+<section class="band" id="data"><div class="wrap">
+  <h2>Use your own numbers</h2>
+  <p class="sub" style="margin-bottom:16px;max-width:70ch">Copy the cells in Excel and paste them into a box, or drop a CSV file on it. The first row of each box is the header. Dates are MM/DD/YYYY, months are MM/YYYY or Jan 2027, and numbers use a point for decimals and a comma for thousands. Nothing leaves this tab.</p>
+  <div class="boxes">
+    <div class="box" data-k="facts"><label for="t-facts">Contract facts</label><p class="sub">Two columns, field and value: contract, estimated_cost, fee, total_value, pop_end, funding (incremental or full), and optionally funded_through, notice_days (60) and notice_percent (75).</p><textarea id="t-facts" spellcheck="false" autocomplete="off" placeholder="field,value&#10;estimated_cost,10400000&#10;pop_end,09/30/2027&#10;funding,incremental"></textarea><button class="btn" type="button" data-act="file" data-k="facts">Choose a CSV file</button></div>
+    <div class="box" data-k="funding"><label for="t-funding">Funding actions</label><p class="sub">date and amount, with optional line, and fee for the part of an action set aside for fee. A negative amount is a deobligation.</p><textarea id="t-funding" spellcheck="false" autocomplete="off" placeholder="date,line,amount,fee&#10;10/01/2025,0001,2800000,196000"></textarea><button class="btn" type="button" data-act="file" data-k="funding">Choose a CSV file</button></div>
+    <div class="box" data-k="actuals"><label for="t-actuals">Monthly actual cost</label><p class="sub">month and cost, with optional fee (where tracked) and line. Several rows for one month are added up.</p><textarea id="t-actuals" spellcheck="false" autocomplete="off" placeholder="month,line,cost,fee&#10;10/2025,0001,210000,14700"></textarea><button class="btn" type="button" data-act="file" data-k="actuals">Choose a CSV file</button></div>
+    <div class="box" data-k="forecast"><label for="t-forecast">Monthly forecast (optional)</label><p class="sub">month and cost, with optional fee and line, for months after the last actual. Leave it empty to use a trailing average.</p><textarea id="t-forecast" spellcheck="false" autocomplete="off" placeholder="month,line,cost,fee&#10;12/2026,0001,390000,27300"></textarea><button class="btn" type="button" data-act="file" data-k="forecast">Choose a CSV file</button></div>
+  </div>
+  <input class="vh" type="file" id="file" accept=".csv,.tsv,.txt,text/csv,text/plain" tabindex="-1" aria-hidden="true">
+  <div id="msgs" aria-live="polite"></div>
+  <div class="tools">
+    <button class="btn primary" type="button" data-act="build">Build the analysis</button>
+    <button class="btn" type="button" data-act="sample">Load the sample</button>
+    <button class="btn" type="button" data-act="template">Load the templates</button>
+  </div>
+</div></section>
+</main>
+
+<footer class="band method"><div class="wrap">
+  <h2 class="vh">Method</h2>
+  <div><h3>What this is</h3><p>Arithmetic on the numbers you paste. It is not contract or legal advice, and it does not decide whether a notice is due. The clauses in your contract govern, including any change to the 60 days or the 75 percent, and the Schedule says what has been allotted and for what period.</p></div>
+  <div><h3>Limitation of Funds, FAR 52.232-22 (Apr 1984)</h3><p>For an incrementally funded contract. Paragraph (c): <q>The Contractor shall notify the Contracting Officer in writing whenever it has reason to believe that the costs it expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of (1) the total amount so far allotted to the contract by the Government or, (2) if this is a cost-sharing contract, the amount then allotted to the contract by the Government plus the Contractor’s corresponding share.</q></p><p>The test counts cost only, not fee. The line is the percent times the amount allotted as of each month end, read here as the funding actions less any fee portion, since paragraph (b) contemplates allotments up to the estimated cost <q>exclusive of any fee</q>. Paragraph (d) asks for notice of further funds needed sixty days before the end of the period the allotment covers; give funded_through to see that date.</p></div>
+  <div><h3>Limitation of Cost, FAR 52.232-20 (Apr 1984)</h3><p>For a fully funded contract. Paragraph (b)(1): notice whenever <q>the costs the Contractor expects to incur under this contract in the next 60 days, when added to all costs previously incurred, will exceed 75 percent of the estimated cost specified in the Schedule</q>. Paragraph (a) states the estimated cost exclusive of any fee, so the test counts cost only. Paragraph (b)(2) also asks for notice when total cost will be greater or substantially less than estimated; the page shows the projected cost at the end of the period beside the estimated cost, and leaves “substantially” to you.</p><p>FAR 32.706-2 prescribes 52.232-20 for a fully funded and 52.232-22 for an incrementally funded cost-reimbursement contract, and allows the 60 days to vary from 30 to 90 and the 75 percent from 75 to 85.</p></div>
+  <div><h3>How the numbers are built</h3><p>Spent = cost + fee to date. Funded = the sum of funding actions dated on or before a month’s end. Remaining = funded − spent. Percent expended = spent ÷ funded.</p><p>After the last actual month, each month’s cost and fee come from the forecast, or from the average of the last 3 or 6 actual months, until the end of the period of performance. The run-out month is the first month, from the last actual month on, whose cumulative spend reaches the funded amount.</p><p>The next 60 days start the day after a month’s end. A month only partly inside the window counts its days: 29 days of a 31-day month count 29/31 of its cost. The test is met when cost to date plus that amount is more than the line.</p></div>
+  <div><h3>Your data stays here</h3><p>Runs entirely in this browser tab. Nothing is uploaded. The page has no code that sends data anywhere, and its Content-Security-Policy line blocks network requests. Data is held in memory only and is gone when you close the tab. Sample data is invented.</p></div>
+</div></footer>
+<div class="vh" id="live" aria-live="polite"></div>
+
+<script id="core">
+const HeadroomCore = (() => {
+'use strict';
+const MINUS = '−';
+const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+const norm = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+// ---------- reading pasted text (number and table readers as in Bridge) ----------
+// null = blank, NaN = present but not a number (the reader turns that into a row error).
+function parseNumber(v) {
+  let s = String(v == null ? '' : v).replace(/[‒-―−]/g, '-').replace(/[$€£¥\s]/g, '');
+  if (s === '') return null;
+  if (s === '-') return 0; // Excel's accounting format shows zero as a dash
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); if (/^-|-%?$/.test(s)) return NaN; }
+  const pct = s.endsWith('%');
+  if (pct) s = s.slice(0, -1);
+  if (s.length > 1 && s[0] === '-' && s.endsWith('-')) return NaN;
+  if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1); }
+  if (s[0] === '-') { neg = !neg; s = s.slice(1); } else if (s[0] === '+') s = s.slice(1);
+  // A comma is a thousands separator only. "1,5" may be a decimal comma, so it is refused instead of read as 15.
+  if (s.includes(',')) { if (!/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) return NaN; s = s.replace(/,/g, ''); }
+  if (!/^(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s)) return NaN;
+  const n = Number(s) * (pct ? 0.01 : 1);
+  if (!isFinite(n)) return NaN;
+  return neg ? -n : n;
+}
+
+// CSV, or tab-separated text straight from Excel. Rows keep the line number the user sees.
+function parseTable(text) {
+  text = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  const delim = (text.split('\n').find(l => l.trim() !== '') || '').includes('\t') ? '\t' : ',';
+  const rows = [];
+  let row = [], cell = '', quoted = false, line = 1, start = 1;
+  const endRow = () => {
+    row.push(cell); cell = '';
+    if (row.some(c => c.trim() !== '')) rows.push({line: start, cells: row.map(c => c.trim())});
+    row = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else { cell += ch; if (ch === '\n') line++; }
+    } else if (ch === '"' && cell.trim() === '') { cell = ''; quoted = true; }
+    else if (ch === delim) { row.push(cell); cell = ''; }
+    else if (ch === '\n') { endRow(); line++; start = line; }
+    else cell += ch;
+  }
+  endRow();
+  return {delim, rows};
+}
+
+// ---------- months and dates ----------
+// A month is one integer (year × 12 + month − 1); a date is a whole day number in UTC, so no time zone moves it.
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULL = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const ym = (y, m) => y * 12 + m - 1;
+const yearOf = i => Math.floor(i / 12);
+const dim = i => new Date(Date.UTC(yearOf(i), i % 12 + 1, 0)).getUTCDate();
+const monthLabel = i => `${MON[i % 12]} ${yearOf(i)}`;
+const dayOf = (y, m, d) => Date.UTC(y, m - 1, d) / 864e5;
+const monthEnd = i => dayOf(yearOf(i), i % 12 + 1, dim(i));
+const dateLabel = n => { const t = new Date(n * 864e5), p = x => String(x).padStart(2, '0'); return `${p(t.getUTCMonth() + 1)}/${p(t.getUTCDate())}/${t.getUTCFullYear()}`; };
+
+// {day, month}, null for blank, or {err: the fix}
+function parseDate(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return null;
+  let k, y, m, d;
+  if ((k = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) [m, d, y] = [+k[1], +k[2], +k[3]];
+  else if ((k = s.match(/^(\d{4})-(\d{2})-(\d{2})$/))) [y, m, d] = [+k[1], +k[2], +k[3]];
+  else return {err: 'Use MM/DD/YYYY, for example 03/15/2026.'};
+  if (m > 12 && d <= 12) return {err: 'It reads as day first. Use MM/DD/YYYY.'};
+  if (m < 1 || m > 12 || d < 1 || d > dim(ym(y, m))) return {err: 'That date does not exist. Use MM/DD/YYYY.'};
+  return {day: dayOf(y, m, d), month: ym(y, m)};
+}
+// {month}, null for blank, or {err}. Reads 01/2027, 2027-01, Jan 2027, January 2027, Jan-27, or a full date.
+function parseMonth(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  if (!s) return null;
+  let k, y, m;
+  if ((k = s.match(/^(\d{1,2})\/(\d{4})$/))) [m, y] = [+k[1], +k[2]];
+  else if ((k = s.match(/^(\d{4})-(\d{1,2})$/))) [y, m] = [+k[1], +k[2]];
+  else if ((k = s.match(/^([a-z]+)\.?[\s\-/]+'?(\d{4}|\d{2})$/))) {
+    m = FULL.findIndex(f => f === k[1] || f.slice(0, 3) === k[1] || (k[1] === 'sept' && f === 'september')) + 1;
+    y = k[2].length === 2 ? 2000 + +k[2] : +k[2];
+  } else { const d = parseDate(s); return d && !d.err ? {month: d.month} : {err: 'Use MM/YYYY or Mon YYYY, for example 01/2027 or Jan 2027.'}; }
+  if (!(m >= 1 && m <= 12)) return {err: 'Use MM/YYYY or Mon YYYY, for example 01/2027 or Jan 2027.'};
+  return {month: ym(y, m)};
+}
+
+const TOTAL_ROW = /^(grand\s*)?(sub\s*)?totals?\b/i;
+const LINE = ['line', 'clin', 'slin', 'lineitem', 'contractline'];
+const SCHEMA = {
+  funding: {title: 'Funding actions', key: 'date', amt: 'amount', reads: 'date, amount, and optionally line and fee',
+    cols: {date: ['date', 'actiondate', 'effectivedate', 'fundingdate', 'dated'], amount: ['amount', 'funding', 'funded', 'obligation', 'obligated', 'allotted', 'allotment', 'value', 'amt'],
+      fee: ['fee', 'feeportion', 'feeamount', 'feefunded'], line: LINE}},
+  actuals: {title: 'Actual cost', key: 'month', amt: 'cost', reads: 'month, cost, and optionally fee and line',
+    cols: {month: ['month', 'period', 'date', 'fiscalmonth', 'accountingmonth'], cost: ['cost', 'actualcost', 'actual', 'actuals', 'amount', 'costincurred', 'incurred', 'acwp'],
+      fee: ['fee', 'feeearned', 'actualfee', 'feebilled'], line: LINE}},
+  forecast: {title: 'Forecast', key: 'month', amt: 'cost', reads: 'month, cost, and optionally fee and line',
+    cols: {month: ['month', 'period', 'date', 'fiscalmonth'], cost: ['cost', 'forecast', 'forecastcost', 'plannedcost', 'projectedcost', 'amount', 'etc'],
+      fee: ['fee', 'forecastfee', 'plannedfee'], line: LINE}},
+};
+const FACTS = {
+  contract: ['contract', 'contractname', 'name', 'program', 'title'],
+  estimated_cost: ['estimatedcost', 'estcost', 'cost', 'estimatedcostexclusiveoffee'],
+  fee: ['fee', 'fixedfee', 'basefee', 'targetfee', 'feeamount'],
+  total_value: ['totalvalue', 'value', 'contractvalue', 'totalcontractvalue', 'costplusfee'],
+  pop_end: ['popend', 'periodofperformanceend', 'endofperiodofperformance', 'popenddate', 'enddate'],
+  funding: ['funding', 'fundingtype', 'funded', 'type'],
+  funded_through: ['fundedthrough', 'allottedthrough', 'periodcovered'],
+  notice_days: ['noticedays', 'days'],
+  notice_percent: ['noticepercent', 'percent', 'threshold'],
+};
+
+function readTable(kind, text) {
+  const sc = SCHEMA[kind], T = sc.title, out = {kind, rows: [], errors: [], warnings: [], ignored: [], has: {}};
+  const fail = (msg, fix) => { out.errors.push({table: T, msg, fix}); return out; };
+  const t = parseTable(text);
+  if (!t.rows.length) return kind === 'forecast' ? out : fail('There is no data.', 'Paste rows under a header line, or load the sample.');
+  const head = t.rows[0].cells, idx = {};
+  head.forEach((h, i) => { const n = norm(h), k = Object.keys(sc.cols).find(c => sc.cols[c].includes(n)); if (k && !(k in idx)) idx[k] = i; else if (n) out.ignored.push(h); });
+  const miss = [sc.key, sc.amt].filter(k => !(k in idx));
+  if (miss.length) return fail(`Missing column${miss.length > 1 ? 's' : ''}: ${miss.join(', ')}.`,
+    head.length === 1 && head[0].includes(';') ? 'This looks semicolon-separated. Paste the cells from Excel, or save the file with commas.'
+      : `The header row reads: ${head.filter(Boolean).join(', ') || 'nothing'}. This table reads ${sc.reads}. Rename or add columns to match.`);
+  out.has = {fee: 'fee' in idx, line: 'line' in idx};
+  for (const r of t.rows.slice(1)) {
+    const cell = k => k in idx ? (r.cells[idx[k]] || '') : '';
+    const n0 = out.errors.length, err = (k, msg, fix) => out.errors.push({table: T, row: r.line, col: head[idx[k]], msg, fix});
+    const key = cell(sc.key);
+    if (TOTAL_ROW.test(key) || TOTAL_ROW.test(cell('line'))) { out.warnings.push({table: T, row: r.line, msg: `“${key || cell('line')}” looks like a total, so the row was left out.`}); continue; }
+    const when = sc.key === 'date' ? parseDate(key) : parseMonth(key);
+    if (when == null) err(sc.key, `The ${sc.key} is blank.`, sc.key === 'date' ? 'Enter the date as MM/DD/YYYY.' : 'Enter the month as MM/YYYY or Mon YYYY.');
+    else if (when.err) err(sc.key, `“${key}” is not a ${sc.key} this page reads.`, when.err);
+    const num = (k, need) => {
+      const raw = cell(k), v = parseNumber(raw);
+      if (Number.isNaN(v)) { err(k, `“${raw}” is not a number.`, 'Enter a number in US format, such as 1,250,000.50.'); return 0; }
+      if (v == null && need) { err(k, `The ${k} is blank.`, 'Enter the amount, or 0.'); return 0; }
+      return v || 0;
+    };
+    const amount = num(sc.amt, true), fee = num('fee');
+    if (kind === 'funding' && fee && (Math.sign(fee) !== Math.sign(amount) || Math.abs(fee) > Math.abs(amount))) err('fee', `The fee portion ${cell('fee')} does not fit inside the amount ${cell('amount')}.`, 'Enter the part of this action set aside for fee, with the same sign as the amount.');
+    if (out.errors.length > n0) continue;
+    out.rows.push({row: r.line, ...when, [sc.amt]: amount, fee, ln: cell('line')});
+  }
+  if (!out.errors.length && !out.rows.length && kind !== 'forecast') return fail('No usable rows were found.', 'Add at least one row under the header.');
+  return out;
+}
+
+function readFacts(text) {
+  const T = 'Contract facts', out = {facts: null, errors: [], warnings: []}, f = {}, at = {};
+  const err = (row, col, msg, fix) => out.errors.push({table: T, row, col, msg, fix});
+  let rows = parseTable(text).rows;
+  if (rows.length && norm(rows[0].cells[1]) === 'value') rows = rows.slice(1); // a field,value header
+  if (!rows.length) { err(null, null, 'There are no contract facts.', 'Paste field,value rows, or load the sample.'); return out; }
+  for (const r of rows) {
+    const [k0, v = ''] = r.cells, key = Object.keys(FACTS).find(k => FACTS[k].includes(norm(k0)));
+    if (!key) { err(r.line, 'field', `“${k0}” is not a field this page reads.`, `Use one of: ${Object.keys(FACTS).join(', ')}.`); continue; }
+    if (key in at) { err(r.line, 'field', `${key} is given twice, on rows ${at[key]} and ${r.line}.`, 'Keep one.'); continue; }
+    at[key] = r.line;
+    const bad = fix => err(r.line, 'value', `“${v}” is not a valid ${key}.`, fix);
+    if (key === 'contract') f.contract = v;
+    else if (key === 'pop_end' || key === 'funded_through') { const d = parseDate(v); if (!d || d.err) bad(d ? d.err : 'Enter a date as MM/DD/YYYY.'); else f[key] = d; }
+    else if (key === 'funding') {
+      const n = norm(v), t = /^(incremental|incrementally|incrementallyfunded|incremented|lof|limitationoffunds)$/.test(n) ? 'incremental' : /^(full|fully|fullyfunded|loc|limitationofcost)$/.test(n) ? 'full' : null;
+      if (t) f.funding = t; else bad('Use incremental or full.');
+    } else { const x = parseNumber(v); if (x == null || Number.isNaN(x)) bad('Enter a number in US format, such as 10,400,000.'); else f[key] = x; }
+  }
+  for (const k of ['estimated_cost', 'pop_end', 'funding']) if (!(k in f) && !(k in at)) err(null, null, `Missing field: ${k}.`, `Add a row ${k},${{estimated_cost: '10400000', pop_end: '09/30/2027', funding: 'incremental'}[k]}.`);
+  if (f.estimated_cost != null && f.estimated_cost <= 0) err(at.estimated_cost, 'value', 'The estimated cost must be more than zero.', 'Enter the estimated cost from the Schedule, exclusive of fee.');
+  if (f.fee == null) f.fee = 0; else if (f.fee < 0) err(at.fee, 'value', 'The fee cannot be negative.', 'Enter the fee from the Schedule, or 0.');
+  if (f.notice_days == null) f.notice_days = 60;
+  else if (!(Number.isInteger(f.notice_days) && f.notice_days >= 30 && f.notice_days <= 90)) err(at.notice_days, 'value', `${f.notice_days} days is outside the 30 to 90 days FAR 32.706-2 allows.`, 'Enter the number of days in your clause, from 30 to 90.');
+  if (f.notice_percent == null) f.notice_percent = 75;
+  else { if (f.notice_percent <= 1) f.notice_percent *= 100; // "80%" is read as 0.8
+    if (!(f.notice_percent >= 75 && f.notice_percent <= 85)) err(at.notice_percent, 'value', `${+f.notice_percent.toFixed(2)} percent is outside the 75 to 85 percent FAR 32.706-2 allows.`, 'Enter the percent in your clause, from 75 to 85.'); }
+  if (out.errors.length) return out;
+  const tv = f.estimated_cost + f.fee;
+  if (f.total_value == null) f.total_value = tv;
+  else if (Math.abs(f.total_value - tv) >= 0.5) out.warnings.push({table: T, row: at.total_value, msg: `total_value ${money(f.total_value)} is not estimated_cost plus fee (${money(tv)}). The chart uses total_value; the notice test uses estimated_cost.`});
+  if (!('fee' in at)) out.warnings.push({table: T, msg: 'No fee was given, so it is read as 0.'});
+  f.contract = f.contract || '';
+  out.facts = f;
+  return out;
+}
+
+// Read all four boxes and check them against each other. Returns {d, errors, warnings, ignored}.
+function readAll(texts) {
+  const F = readFacts(texts.facts), tabs = {funding: readTable('funding', texts.funding), actuals: readTable('actuals', texts.actuals), forecast: readTable('forecast', texts.forecast)};
+  const all = [F, ...Object.values(tabs)], out = {errors: all.flatMap(x => x.errors), warnings: all.flatMap(x => x.warnings),
+    ignored: Object.values(tabs).flatMap(x => x.ignored.map(h => `${x.kind === 'funding' ? 'Funding actions' : SCHEMA[x.kind].title}: ${h}`)), d: null};
+  if (out.errors.length) return out;
+  const f = F.facts, w = (table, msg) => out.warnings.push({table, msg});
+  const funding = tabs.funding.rows, actuals = tabs.actuals.rows, last = Math.max(...actuals.map(r => r.month)), first = Math.min(...actuals.map(r => r.month));
+  let forecast = tabs.forecast.rows;
+  const early = forecast.filter(r => r.month <= last), late = forecast.filter(r => r.month > f.pop_end.month);
+  if (early.length) w('Forecast', `${early.length} forecast row${early.length > 1 ? 's' : ''} fall on or before ${monthLabel(last)}, the last actual month, so actuals were used there.`);
+  if (late.length) w('Forecast', `${late.length} forecast row${late.length > 1 ? 's' : ''} fall after the end of the period of performance (${dateLabel(f.pop_end.day)}) and were left out.`);
+  forecast = forecast.filter(r => r.month > last && r.month <= f.pop_end.month);
+  if (forecast.length) { const fe = Math.max(...forecast.map(r => r.month)); if (fe < f.pop_end.month) w('Forecast', `The forecast ends at ${monthLabel(fe)}. Later months up to the end of the period count as zero.`); }
+  const months = new Set(actuals.map(r => r.month)), gaps = [];
+  for (let i = first; i <= last; i++) if (!months.has(i)) gaps.push(monthLabel(i));
+  if (gaps.length) w('Actual cost', `No actual cost for ${gaps.slice(0, 6).join(', ')}${gaps.length > 6 ? ` and ${gaps.length - 6} more` : ''}, so ${gaps.length > 1 ? 'those months count' : 'that month counts'} as zero.`);
+  if (last > f.pop_end.month) w('Actual cost', `Actual cost runs to ${monthLabel(last)}, after the end of the period of performance.`);
+  const f0 = Math.min(...funding.map(r => r.month));
+  if (first < f0) w('Funding actions', `Cost starts in ${monthLabel(first)}, before the first funding action in ${monthLabel(f0)}.`);
+  if (f.funding === 'incremental' && !tabs.funding.has.fee && f.fee) w('Funding actions', 'Funding actions have no fee column, so each amount is read as allotted for cost. If an action includes fee, add a fee column, or the 75 percent line will be too high.');
+  const funded = sum(funding, r => r.amount);
+  if (funded - f.total_value > 0.5) w('Funding actions', `Funding actions total ${money(funded)}, more than the total value of ${money(f.total_value)}.`);
+  if (f.funding === 'full' && f.total_value - funded > 0.5) w('Funding actions', `The facts say fully funded, but funding actions total ${money(funded)} of the ${money(f.total_value)} total value.`);
+  if (!forecast.length && last - first < 2) { out.errors.push({table: 'Forecast', msg: 'There is nothing to project from.', fix: 'Add a forecast, or at least three months of actual cost.'}); return out; }
+  const lines = tabs.funding.has.line || tabs.actuals.has.line;
+  out.d = {facts: f, funding, actuals, forecast, has: {feeActual: tabs.actuals.has.fee, lines, actualLines: tabs.actuals.has.line, forecastLines: tabs.forecast.has.line, fundingLines: tabs.funding.has.line}};
+  return out;
+}
+
+// The planned funding action in Settings. Both boxes blank = no what-if.
+function readWhatIf(date, amount) {
+  const out = {extra: null, errors: []}, ds = String(date || '').trim(), as = String(amount || '').trim();
+  if (!ds && !as) return out;
+  const d = parseDate(ds), a = parseNumber(as);
+  if (!d || d.err) out.errors.push({table: 'What-if', col: 'date', msg: ds ? `“${ds}” is not a date this page reads.` : 'The what-if has an amount but no date.', fix: d && d.err ? d.err : 'Enter the date as MM/DD/YYYY.'});
+  if (a == null || Number.isNaN(a) || a === 0) out.errors.push({table: 'What-if', col: 'amount', msg: as ? `“${as}” is not an amount this page reads.` : 'The what-if has a date but no amount.', fix: 'Enter a dollar amount other than zero in US format, such as 1,500,000.'});
+  if (!out.errors.length) out.extra = {day: d.day, month: d.month, amount: a, fee: 0, ln: ''}; // read as allotted for cost, like a funding row without a fee
+  return out;
+}
+
+// ---------- the arithmetic ----------
+const ZERO = {cost: 0, fee: 0};
+const BASES = ['forecast', 't3', 't6'];
+const BASIS = {forecast: 'the forecast', t3: 'the trailing 3-month average', t6: 'the trailing 6-month average'};
+function monthly(rows) { const m = new Map(); for (const r of rows) { const x = m.get(r.month) || {cost: 0, fee: 0}; x.cost += r.cost; x.fee += r.fee; m.set(r.month, x); } return m; }
+
+// Cost in the N days after the end of month i, counting a month partly inside the window by its days.
+function windowCost(i, N, costAt) {
+  let w = 0, left = N, k = i + 1;
+  while (left > 0) { const d = dim(k), take = Math.min(left, d); w += costAt(k) * take / d; left -= take; k++; }
+  return w;
+}
+
+// d = readAll(...).d; o.basis picks the projection; o.extra adds planned funding actions; o.last/o.first pin the calendar for a line.
+function analyze(d, o = {}) {
+  const f = d.facts, act = monthly(d.actuals), fc = monthly(d.forecast), funding = [...d.funding, ...(o.extra || [])];
+  const last = o.last != null ? o.last : Math.max(...act.keys()), firstAct = o.firstAct != null ? o.firstAct : Math.min(...act.keys());
+  const first = o.first != null ? o.first : Math.min(firstAct, ...funding.map(a => a.month)), popEnd = f.pop_end.month, end = Math.max(popEnd, last);
+  const avg = n => { if (last - n + 1 < firstAct) return null; let c = 0, e = 0; for (let i = last - n + 1; i <= last; i++) { const x = act.get(i) || ZERO; c += x.cost; e += x.fee; } return {cost: c / n, fee: e / n}; };
+  const rates = {t3: avg(3), t6: avg(6)};
+  const avail = b => b === 'forecast' ? d.forecast.length > 0 : !!rates[b];
+  const lof = f.funding === 'incremental', P = f.notice_percent / 100, N = f.notice_days;
+  const upTo = i => funding.filter(a => a.month <= i);
+  const run = b => {
+    const at = i => i <= last ? (act.get(i) || ZERO) : i > popEnd ? ZERO : b === 'forecast' ? (fc.get(i) || ZERO) : rates[b];
+    const months = []; let cc = 0, cf = 0;
+    for (let i = first; i <= end; i++) {
+      const x = at(i), had = upTo(i), funded = sum(had, a => a.amount), allot = sum(had, a => a.amount - a.fee);
+      cc += x.cost; cf += x.fee;
+      const win = windowCost(i, N, k => at(k).cost), base = lof ? allot : f.estimated_cost, line = P * base;
+      months.push({month: i, actual: i <= last, cost: x.cost, fee: x.fee, cumCost: cc, cumFee: cf, spend: cc + cf, funded, allot, remaining: funded - cc - cf,
+        window: win, test: cc + win, base, line, met: cc + win - line > 0.005});
+    }
+    const out = months.find(m => m.month >= last && m.spend > 0 && m.spend - m.funded > -0.005);
+    // Met now: the month-end the current run of met months began. Not met now: the next month-end it is met.
+    let k = months.findIndex(m => m.month === last), crossing = null;
+    if (months[k].met) { while (k > 0 && months[k - 1].met) k--; crossing = months[k].month; }
+    else { const nx = months.find(m => m.month > last && m.met); crossing = nx ? nx.month : null; }
+    return {months, runOut: out ? out.month : null, crossing, eac: cc, end: months[months.length - 1]};
+  };
+  const bases = {};
+  for (const b of BASES) bases[b] = avail(b) ? run(b) : null;
+  const basis = avail(o.basis) ? o.basis : BASES.find(avail) || null, S = basis ? bases[basis] : null;
+  const burn = b => !bases[b] ? null : b === 'forecast' ? (() => { const p = bases[b].months.filter(m => !m.actual && m.month <= popEnd); return p.length ? sum(p, m => m.cost + m.fee) / p.length : 0; })() : rates[b].cost + rates[b].fee;
+  return {facts: f, lof, P, N, last, first, end, popEnd, basis, bases, rates, burn: Object.fromEntries(BASES.map(b => [b, burn(b)])),
+    months: S ? S.months : [], now: S ? S.months.find(m => m.month === last) : null, runOut: S ? S.runOut : null, crossing: S ? S.crossing : null, eac: S ? S.eac : null,
+    winStart: monthEnd(last) + 1, winEnd: monthEnd(last) + N, noticeD: f.funded_through ? f.funded_through.day - 60 : null};
+}
+
+// One row per line, each line run on its own with the contract's calendar. Forecast run-out needs a forecast with a line column.
+function byLine(d, basis) {
+  if (!d.has.lines) return null;
+  const name = r => r.ln || 'Unassigned', A = analyze(d, {basis}), set = new Set([...d.funding.map(name), ...(d.has.actualLines ? d.actuals.map(name) : [])]);
+  return [...set].sort().map(ln => {
+    const pick = rows => rows.filter(r => name(r) === ln);
+    const sub = {...d, funding: pick(d.funding), actuals: d.has.actualLines ? pick(d.actuals) : [], forecast: d.has.forecastLines ? pick(d.forecast) : []};
+    const funded = sum(sub.funding, r => r.amount);
+    if (!d.has.actualLines) return {ln, funded, spent: null};
+    const r = analyze(sub, {basis, last: A.last, first: A.first, firstAct: Math.min(...d.actuals.map(x => x.month))});
+    return {ln, funded, spent: r.now.spend, remaining: r.now.remaining, pct: funded ? r.now.spend / funded : null, basis: r.basis, runOut: r.basis === A.basis ? r.runOut : undefined, at: r.now.funded};
+  });
+}
+
+// ---------- words ----------
+const money = v => v == null ? '–' : `${Math.round(v) < 0 ? MINUS : ''}$${Math.abs(Math.round(v)).toLocaleString('en-US')}`;
+const pct = v => v == null ? 'n/a' : `${(v * 100).toFixed(1)}%`;
+const compact = v => { const a = Math.abs(v), s = v < 0 ? MINUS : ''; return a >= 1e6 ? `${s}$${+(a / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M` : a >= 1e3 ? `${s}$${+(a / 1e3).toFixed(0)}K` : `${s}$${Math.round(a)}`; };
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const clause = r => r.lof ? 'FAR 52.232-22, Limitation of Funds' : 'FAR 52.232-20, Limitation of Cost';
+const against = r => r.lof ? `the ${money(r.now.base)} allotted for cost` : `the estimated cost of ${money(r.now.base)}`;
+
+// "Aug 2027", or what happens when there is no run-out month.
+function runOutText(r, b = r.basis) {
+  const B = r.bases[b];
+  if (!B) return null;
+  if (B.runOut == null) return `Funds last past ${monthLabel(r.end)}`;
+  return B.runOut === r.last ? `Funds ran out by ${monthLabel(r.last)}` : `Funds run out in ${monthLabel(B.runOut)}`;
+}
+function headline(r) { return runOutText(r); }
+
+function noticeState(r) {
+  const n = r.now, cross = r.crossing;
+  if (n.met) return {met: true, text: cross != null && cross < r.last ? `Notice test met since ${monthLabel(cross)}` : `Notice test met at ${monthLabel(r.last)}`};
+  return {met: false, text: cross == null ? `Below the notice line through ${monthLabel(r.end)}` : `Notice test first met at ${monthLabel(cross)}`};
+}
+
+function commentary(r, w) {
+  const n = r.now, out = [], name = r.facts.contract ? `${r.facts.contract}: as` : 'As';
+  out.push(`${name} of ${dateLabel(monthEnd(r.last))}, ${money(n.spend)} of the ${money(n.funded)} funded has been spent (${pct(n.funded ? n.spend / n.funded : null)}), ${money(n.cumCost)} in cost and ${money(n.cumFee)} in fee. ${money(n.remaining)} remains.`);
+  const say = b => { const B = r.bases[b]; return B.runOut == null ? `funds last past ${monthLabel(r.end)}` : B.runOut === r.last ? 'funds have already run out' : `funds run out in ${monthLabel(B.runOut)}`; };
+  const others = BASES.filter(b => b !== r.basis && r.bases[b]);
+  out.push(`Under ${BASIS[r.basis]}, about ${money(r.burn[r.basis])} a month, ${say(r.basis)}${r.bases[r.basis].runOut != null && r.bases[r.basis].runOut < r.popEnd ? `, ${plural(r.popEnd - r.bases[r.basis].runOut, 'month')} before the period of performance ends` : ''}.${others.length ? ` Under ${others.map(b => `${BASIS[b]} (${money(r.burn[b])} a month) ${say(b)}`).join('; under ')}.` : ''}`);
+  const s = noticeState(r);
+  out.push(`For ${clause(r)}, cost to date plus the next ${r.N} days of cost is ${money(n.test)}, ${pct(n.base ? n.test / n.base : null)} of ${against(r)}, against a ${+(r.P * 100).toFixed(2)} percent line of ${money(n.line)}. ${s.met ? (r.crossing < r.last ? `The test has been met at every month-end since ${monthLabel(r.crossing)}.` : `The test is met at the end of ${monthLabel(r.last)}${r.last > r.first ? `, and was not met at the end of ${monthLabel(r.last - 1)}` : ''}.`) : r.crossing == null ? `The test is not met in any month through ${monthLabel(r.end)} under this burn.` : `Under this burn the test is first met at the end of ${monthLabel(r.crossing)}.`}`);
+  if (!r.lof) out.push(`Projected cost at the end of the period is ${money(r.eac)}, ${money(Math.abs(r.eac - r.facts.estimated_cost))} ${r.eac > r.facts.estimated_cost ? 'over' : 'under'} the estimated cost of ${money(r.facts.estimated_cost)}.`);
+  if (r.noticeD != null) out.push(`Paragraph (d) notice of further funds needed for the period through ${dateLabel(r.facts.funded_through.day)} falls on ${dateLabel(r.noticeD)}, sixty days before.`);
+  if (w) out.push(whatIfText(r, w));
+  return out;
+}
+
+function whatIfText(r, w) {
+  const a = runOutText(r), b = runOutText(w.r), from = Math.max(w.month, r.last), M = w.r.months.find(m => m.month === from) || w.r.end;
+  const nx = w.r.months.find(m => m.month >= from && m.met);
+  return `Adding ${money(w.amount)} on ${dateLabel(w.day)} changes “${a}” to “${b}” under ${BASIS[r.basis]}.${r.lof ? ` From ${monthLabel(from)} the notice line is ${money(M.line)}, and the test is ${nx ? `next met at ${monthLabel(nx.month)}` : `not met through ${monthLabel(w.r.end)}`}.` : ''}`;
+}
+
+// The draft states the numbers. Everything that needs a person's judgment is a bracketed blank.
+function draftNotice(r) {
+  const n = r.now, f = r.facts, pc = +(r.P * 100).toFixed(2), who = f.contract ? ` (${f.contract})` : '';
+  const head = `[Date]\n\nTo: [Contracting Officer name], Contracting Officer\nSubject: Notice under ${clause(r)}, contract [contract number]${who}\n\n`;
+  const nums = `as of ${dateLabel(monthEnd(r.last))}, costs incurred under the contract total ${money(n.cumCost)}. Costs expected in the next ${r.N} days, ${dateLabel(r.winStart)} through ${dateLabel(r.winEnd)}, are estimated at ${money(n.window)}. Together they come to ${money(n.test)}, which is ${pct(n.base ? n.test / n.base : null)} of ${against(r)}; ${pc} percent of that is ${money(n.line)}.`;
+  const body = r.lof
+    ? `Under paragraph (c) of the Limitation of Funds clause, [contractor name] notifies the Contracting Officer that, ${nums}\n\nThe estimated amount of additional funds required to continue performance for the period specified in the Schedule is $[amount]. [Basis of the estimate.] [When the funds will be required.]`
+    : `Under paragraph (b) of the Limitation of Cost clause, [contractor name] notifies the Contracting Officer that, ${nums}\n\nUnder paragraph (c), the revised estimate of the total cost of performing this contract is $[amount]. [Basis of the revised estimate.]`;
+  return `${head}${body}\n\n[Anything else the contract requires.]\n\n[Name, title]`;
+}
+
+// ---------- exports (as in Bridge) ----------
+const safeCell = v => {
+  if (typeof v === 'number') return String(Math.round(v * 100) / 100);
+  const s = String(v == null ? '' : v).replace(/[﻿​]+/g, '').replace(/[\x00-\x1f\x7f]+/g, ' '), t = s.trim();
+  return (/^[=+\-@]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t) ? "'" : '') + s;
+};
+const toTSV = rows => rows.map(r => r.map(safeCell).join('\t')).join('\n');
+const toCSV = rows => rows.map(r => r.map(v => { const s = safeCell(v); return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\n');
+const monthRows = r => [['Month', 'Source', 'Cost', 'Fee', 'Cumulative cost', 'Cumulative spend', 'Funded', 'Remaining', `Cost to date + next ${r.N} days`, 'Notice line', 'Test met'],
+  ...r.months.map(m => [monthLabel(m.month), m.actual ? 'Actual' : 'Projected', m.cost, m.fee, m.cumCost, m.spend, m.funded, m.remaining, m.test, m.line, m.met ? 'Yes' : 'No'])];
+
+// ---------- samples: invented contract, invented numbers ----------
+const SAMPLES = {
+facts: `field,value
+contract,Dunlin-2 ground segment
+estimated_cost,"10,400,000"
+fee,"728,000"
+total_value,"11,128,000"
+pop_end,09/30/2027
+funding,incremental
+funded_through,06/30/2027
+notice_days,60
+notice_percent,75
+`,
+funding: `date,line,amount,fee
+10/01/2025,0001,"2,800,000","196,000"
+10/01/2025,0002,"700,000","49,000"
+03/16/2026,0001,"1,900,000","133,000"
+03/16/2026,0002,"500,000","35,000"
+08/03/2026,0001,"2,000,000","140,000"
+08/03/2026,0002,"500,000","35,000"
+`,
+actuals: `month,line,cost,fee
+${[[210, 50], [240, 55], [270, 60], [290, 62], [300, 64], [310, 66], [320, 68], [330, 70], [335, 72], [340, 74], [350, 76], [360, 78], [370, 80], [380, 82]]
+  .flatMap(([a, b], k) => [[a, '0001'], [b, '0002']].map(([c, ln]) => `${String((9 + k) % 12 + 1).padStart(2, '0')}/${2025 + Math.floor((9 + k) / 12)},${ln},${c * 1000},${c * 70}`)).join('\n')}
+`,
+forecast: `month,line,cost,fee
+${[[420, 90], [430, 92], [440, 94], [450, 95], [455, 96], [460, 96], [460, 96], [455, 95], [440, 92], [410, 88]]
+  .flatMap(([a, b], k) => [[a, '0001'], [b, '0002']].map(([c, ln]) => `${String((11 + k) % 12 + 1).padStart(2, '0')}/${2026 + Math.floor((11 + k) / 12)},${ln},${c * 1000},${c * 70}`)).join('\n')}
+`,
+};
+const TEMPLATES = {
+facts: `field,value
+contract,Contract name
+estimated_cost,1000000
+fee,70000
+total_value,1070000
+pop_end,12/31/2027
+funding,incremental
+`,
+funding: `date,line,amount,fee
+01/02/2027,0001,400000,28000
+`,
+actuals: `month,line,cost,fee
+01/2027,0001,80000,5600
+02/2027,0001,85000,5950
+03/2027,0001,90000,6300
+`,
+forecast: `month,line,cost,fee
+04/2027,0001,90000,6300
+05/2027,0001,90000,6300
+`,
+};
+
+return {parseNumber, parseTable, parseDate, parseMonth, readTable, readFacts, readAll, readWhatIf, analyze, byLine, windowCost, monthLabel, dateLabel, monthEnd, ym, dim,
+  money, pct, compact, clause, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, safeCell, toTSV, toCSV, monthRows, SAMPLES, TEMPLATES, BASES, BASIS};
+})();
+if (typeof module !== 'undefined') module.exports = HeadroomCore;
+</script>
+<script>
+{
+const C = HeadroomCore, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+// Inside a sandboxed frame (an embedded preview) downloads and printing are refused, so those buttons give way to copy.
+const framed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+const KEYS = ['facts', 'funding', 'actuals', 'forecast'];
+const S = {basis: 'forecast', wd: '', wa: '', text: {}, sample: true};
+let view = {}, ro = null;
+
+const say = t => { $('#live').textContent = ''; setTimeout(() => { $('#live').textContent = t; }, 30); };
+function flash(btn, text) {
+  say(text);
+  const was = btn.dataset.was || btn.textContent;
+  btn.dataset.was = was; btn.textContent = text;
+  clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = was; }, 1800);
+}
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
+    const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;top:0;opacity:0'; document.body.append(t); t.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e2) { /* refused */ }
+    t.remove();
+    if (!ok) return flash(btn, 'Copy was blocked');
+  }
+  flash(btn, 'Copied');
+}
+function download(name, type, data) {
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([data], {type}));
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ---------- compute ----------
+function compute() {
+  const rd = C.readAll(S.text), v = {rd};
+  if (rd.errors.length) return v;
+  // The what-if is checked like a pasted row, and refused with its fix in the same message box.
+  const wi = C.readWhatIf(S.wd, S.wa), extra = wi.extra;
+  if (wi.errors.length) { rd.errors.push(...wi.errors); return v; }
+  const r = v.r = C.analyze(rd.d, {basis: S.basis});
+  if (r.basis !== S.basis) rd.warnings.unshift({msg: `${S.basis === 'forecast' ? 'There is no forecast' : `There are fewer than ${S.basis === 't3' ? 3 : 6} months of actual cost`}, so ${C.BASIS[r.basis]} is used.`});
+  if (extra) v.w = {...extra, r: C.analyze(rd.d, {basis: r.basis, extra: [extra]})};
+  v.lines = C.byLine(rd.d, r.basis);
+  return v;
+}
+
+// ---------- chart ----------
+function chart(v, W) {
+  const r = v.r, M = r.months, n = M.length, H = W < 520 ? 260 : 380, L = 54, R = 10, top = 14, bot = 30, f = r.facts;
+  const hi = Math.max(f.total_value, ...M.map(m => Math.max(m.funded, m.spend))) * 1.06 || 1;
+  const raw = hi / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => s >= raw);
+  const x = t => L + (W - L - R) * t / n, y = val => Math.round(top + (H - top - bot) * (1 - val / hi)) + .5, kOf = i => i - r.first;
+  let s = '';
+  const lastK = kOf(r.last);
+  if (lastK + 1 < n) s += `<rect x="${x(lastK + 1)}" y="${top}" width="${x(n) - x(lastK + 1)}" height="${H - top - bot}" fill="var(--panel)"/>`;
+  for (let g = 0; g <= hi; g += step) s += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="var(--rule)"/><text x="${L - 8}" y="${y(g) + 4}" text-anchor="end">${C.compact(g)}</text>`;
+  const every = [1, 2, 3, 6, 12].find(k => (W - L - R) / n * k >= 58) || 24;
+  M.forEach((m, k) => { if ((m.month % 12) % every === 0 || (every > 12 && m.month % 24 === 0)) s += `<text x="${(x(k) + x(k + 1)) / 2}" y="${H - 8}" text-anchor="middle">${C.monthLabel(m.month).replace(/ 20(\d\d)$/, ' ’$1')}</text>`; });
+  const pe = kOf(r.popEnd) + 1;
+  if (pe <= n) s += `<line x1="${x(pe)}" x2="${x(pe)}" y1="${top}" y2="${H - bot}" stroke="var(--slate)" stroke-dasharray="2 3"/>`;
+  s += `<line x1="${L}" x2="${W - R}" y1="${y(f.total_value)}" y2="${y(f.total_value)}" stroke="var(--slate)" stroke-dasharray="6 4"/>`;
+  s += `<path d="M${x(0)},${y(M[0].funded)}${M.map((m, k) => `${k ? `V${y(m.funded)}` : ''}H${x(k + 1)}`).join('')}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>`;
+  const pts = [[x(0), y(0)], ...M.map((m, k) => [x(k + 1), y(m.spend)])];
+  s += `<polyline points="${pts.slice(0, lastK + 2).join(' ')}" fill="none" stroke="var(--violet)" stroke-width="3" stroke-linejoin="round"/>`;
+  if (lastK + 1 < n) s += `<polyline points="${pts.slice(lastK + 1).join(' ')}" fill="none" stroke="var(--violet)" stroke-width="3" stroke-dasharray="7 5" stroke-linejoin="round"/>`;
+  if (r.runOut != null) {
+    const k = kOf(r.runOut), cx = x(k + 1), cy = y(M[k].spend), lab = `Runs out ${C.monthLabel(r.runOut)}`, right = cx + lab.length * 7 + 12 < W;
+    s += `<circle cx="${cx}" cy="${cy}" r="6" fill="var(--red)" stroke="var(--bg)" stroke-width="2"/><text class="v" x="${right ? cx + 10 : cx - 10}" y="${cy - 10}" text-anchor="${right ? 'start' : 'end'}">${lab}</text>`;
+  }
+  s += `<line id="cur" x1="0" x2="0" y1="${top}" y2="${H - bot}" stroke="var(--ink)" stroke-opacity=".35" hidden/>`;
+  return {svg: s, h: H, x, n};
+}
+function draw() {
+  const fig = $('#fig');
+  if (!fig || !view.r) return;
+  const W = fig.clientWidth;
+  // A frame sized after the script runs may never be painted, so the width is tried again for 15 seconds, drawing at a phone width meanwhile.
+  if (!W) { clearTimeout(draw.t); if ((draw.n = (draw.n || 0) + 1) < 60) draw.t = setTimeout(draw, 250); } else draw.n = 0;
+  const w = W || 320, g = chart(view, w), svg = fig.querySelector('svg');
+  svg.setAttribute('viewBox', `0 0 ${w} ${g.h}`);
+  svg.innerHTML = g.svg;
+  view.g = g;
+}
+function tip(k) {
+  const t = $('#tip'), cur = $('#cur'), g = view.g, m = view.r && view.r.months[k];
+  if (!m || !g) { t.hidden = true; if (cur) cur.setAttribute('hidden', ''); return; }
+  view.k = k;
+  const add = (tag, txt) => { const e = document.createElement(tag); e.textContent = txt; t.append(e); };
+  t.textContent = '';
+  add('b', C.monthLabel(m.month)); add('div', `Funded ${C.money(m.funded)}`); add('div', `Spent ${C.money(m.spend)} (${m.actual ? 'actual' : 'projected'})`); add('div', `Remaining ${C.money(m.remaining)}`);
+  const cx = g.x(k + 1);
+  cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.removeAttribute('hidden');
+  t.hidden = false;
+  const fig = $('#fig'), sc = fig.clientWidth / (+fig.querySelector('svg').viewBox.baseVal.width || 1);
+  t.style.left = Math.max(0, Math.min(cx * sc + 12, fig.clientWidth - t.offsetWidth)) + 'px';
+  t.style.top = '8px';
+}
+
+// ---------- tables ----------
+const mark = (c, glyph, w) => `<span class="st"><i class="${c}" aria-hidden="true">${glyph}</i>${w}</span>`;
+function table(cols, rows) {
+  return `<table><thead><tr>${cols.map((c, i) => `<th scope="col"${i && c.l ? ' class="l"' : ''}>${esc(c.h)}</th>`).join('')}</tr></thead><tbody>${
+    rows.map(r => `<tr${r.cls ? ` class="${r.cls}"` : ''}>${r.c.map((x, i) => `<td${i && cols[i].l ? ' class="l"' : ''}>${cols[i].html ? x : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+const M$ = C.money;
+function monthsTable(r) {
+  const cols = [{h: 'Month'}, {h: 'Source', l: 1}, {h: 'Cost'}, {h: 'Fee'}, {h: 'Cumulative spend'}, {h: 'Funded'}, {h: 'Remaining'}, {h: `Cost to date + next ${r.N} days`}, {h: 'Notice line'}, {h: 'Test', l: 1, html: 1}];
+  return table(cols, r.months.map(m => ({cls: m.actual ? '' : 'proj', c: [C.monthLabel(m.month), m.actual ? 'Actual' : 'Projected', M$(m.cost), M$(m.fee), M$(m.spend), M$(m.funded), M$(m.remaining), M$(m.test), M$(m.line), m.met ? mark('r', '!', 'Met') : mark('n', '–', 'Not met')]})));
+}
+function linesTable(v) {
+  const L = v.lines, hasSpend = L.some(l => l.spent != null), fc = v.r.basis === 'forecast' && !v.rd.d.has.forecastLines;
+  const cols = [{h: 'Line'}, {h: 'Funded'}, ...(hasSpend ? [{h: 'Spent to date'}, {h: 'Remaining'}, {h: 'Percent expended'}, {h: 'Run-out', l: 1}] : [])];
+  const ro = l => l.runOut === undefined ? '–' : l.runOut == null ? `Past ${C.monthLabel(v.r.end)}` : l.runOut === v.r.last ? `By ${C.monthLabel(v.r.last)}` : C.monthLabel(l.runOut);
+  const rows = L.map(l => ({c: [l.ln, M$(l.funded), ...(hasSpend ? [M$(l.spent), M$(l.remaining), C.pct(l.pct), ro(l)] : [])]}));
+  const note = !hasSpend ? 'Actual cost has no line column, so only funding is split by line.' : fc ? 'The forecast has no line column, so run-out by line needs a trailing average: pick one in Settings.' : `Run-out under ${C.BASIS[v.r.basis]}, line by line.`;
+  return {html: table(cols, rows), note};
+}
+
+// ---------- paint ----------
+function paintMsgs(v) {
+  const rd = v.rd, where = e => `${e.table ? `${e.table}${e.row ? `, row ${e.row}` : ''}${e.col ? `, column ${e.col}` : ''}. ` : ''}`;
+  let h = '';
+  if (rd.errors.length) h += `<div class="msg bad"><b>This data could not be read.</b><ul>${rd.errors.slice(0, 8).map(e => `<li>${esc(where(e) + e.msg)} ${esc(e.fix || '')}</li>`).join('')}</ul>${rd.errors.length > 8 ? `<span>And ${rd.errors.length - 8} more.</span>` : ''}</div>`;
+  else h += `<div class="msg ok"><span>${S.sample ? 'Sample data is loaded. ' : ''}Read ${rd.d.funding.length} funding actions, ${rd.d.actuals.length} actual rows and ${rd.d.forecast.length} forecast rows.${rd.ignored.length ? ` Columns not used: ${esc(rd.ignored.join('; '))}.` : ''}</span></div>`;
+  const note = w => `<li>${esc(where(w) + w.msg)}</li>`;
+  if (rd.warnings.length) h += `<div class="msg"><b>Check these</b><ul>${rd.warnings.slice(0, 6).map(note).join('')}</ul>${rd.warnings.length > 6 ? `<details><summary>And ${rd.warnings.length - 6} more.</summary><ul>${rd.warnings.slice(6).map(note).join('')}</ul></details>` : ''}</div>`;
+  $('#msgs').innerHTML = h;
+}
+function render() {
+  const v = view = compute();
+  if (ro) ro.disconnect();
+  paintMsgs(v);
+  if (v.rd.errors.length) {
+    const e = v.rd.errors;
+    $('#out').innerHTML = `<section class="band"><div class="wrap"><div class="err" role="alert"><h1>This data could not be read</h1><ul>${e.slice(0, 8).map(x => `<li><b>${esc(x.table || '')}${x.row ? `, row ${x.row}` : ''}${x.col ? `, column ${esc(x.col)}` : ''}.</b> ${esc(x.msg)} ${esc(x.fix || '')}</li>`).join('')}</ul>${e.length > 8 ? `<p>And ${e.length - 8} more.</p>` : ''}<div class="tools"><button class="btn primary" type="button" data-act="go">Fix your data</button><button class="btn" type="button" data-act="sample">Load the sample</button></div></div></div></section>`;
+    return;
+  }
+  const r = v.r, n = r.now, f = r.facts, ns = C.noticeState(r), pc = +(r.P * 100).toFixed(2);
+  v.draft = C.draftNotice(r); v.cmt = C.commentary(r, v.w);
+  const ref = r.lof ? `For reference only: projected cost through ${C.dateLabel(r.facts.pop_end.day)} under ${C.BASIS[r.basis]} is ${M$(r.eac)}, ${M$(r.eac - n.allot)} more than is allotted for cost now.` : `For reference only: projected cost through ${C.dateLabel(r.facts.pop_end.day)} under ${C.BASIS[r.basis]} is ${M$(r.eac)}.`;
+  const tile = (label, val, sub) => `<div class="kpi"><span>${esc(label)}</span><b>${val}</b>${sub ? `<i>${esc(sub)}</i>` : ''}</div>`;
+  const B = r.bases[r.basis], soon = B.runOut != null && B.runOut < r.popEnd;
+  const lead = B.runOut == null ? `under ${C.BASIS[r.basis]}, with ${M$(B.end.remaining)} left at ${C.monthLabel(r.end)}.` : `under ${C.BASIS[r.basis]}${soon ? `, ${C.monthLabel(r.popEnd) === C.monthLabel(B.runOut) ? '' : `${r.popEnd - B.runOut} month${r.popEnd - B.runOut === 1 ? '' : 's'} before the period of performance ends`}` : ''}.`;
+  const runRow = b => { const t = C.runOutText(r, b); return `<tr><td>${esc(C.BASIS[b].replace(/^the /, '').replace(/^./, c => c.toUpperCase()))}</td><td>${r.bases[b] ? M$(r.burn[b]) : '–'}</td><td class="l">${t ? esc(t.replace(/^Funds /, '').replace(/^./, c => c.toUpperCase())) : `Needs ${b === 'forecast' ? 'a forecast' : `${b === 't3' ? 3 : 6} months of actuals`}`}</td></tr>`; };
+  const lt = v.lines && linesTable(v);
+  $('#out').innerHTML = `
+  <section class="band"><div class="wrap hero">
+    <div class="slab">
+      <div class="who">${S.sample ? 'Sample data, invented · ' : 'Your data · '}${esc(f.contract || 'Contract')} · ${f.funding === 'incremental' ? 'incrementally funded' : 'fully funded'}</div>
+      <h1>${esc(C.headline(r))}</h1>
+      <p class="lead">${esc(lead)}</p>
+      <div class="tone">${ns.met ? '<span class="dn" aria-hidden="true">!</span>' : '<span class="up" aria-hidden="true">✓</span>'}${esc(ns.text)}</div>
+      <div class="kpis">
+        ${tile(`Funded at ${C.monthLabel(r.last)}`, M$(n.funded), `of ${M$(f.total_value)} total value`)}
+        ${tile('Spent to date', M$(n.spend), `cost ${M$(n.cumCost)}, fee ${M$(n.cumFee)}`)}
+        ${tile('Funds remaining', M$(n.remaining), '')}
+        ${tile('Percent expended', C.pct(n.funded ? n.spend / n.funded : null), 'spent ÷ funded')}
+        ${tile('Monthly burn', M$(r.burn[r.basis]), C.BASIS[r.basis].replace(/^the /, ''))}
+        ${tile(`${pc}% notice line`, M$(n.line), `test amount ${M$(n.test)}`)}
+      </div>
+    </div>
+    <div class="pane">
+      <div id="fighead"><h3>Funded value and cumulative spend</h3><p class="sub">Spend is cost plus fee. Shaded months are projected under ${esc(C.BASIS[r.basis])}.</p></div>
+      <ul class="legend">
+        <li><svg width="22" height="10" aria-hidden="true"><path d="M1 8H11V2H21" fill="none" stroke="var(--ink)" stroke-width="2.5"/></svg>Funded</li>
+        <li><svg width="22" height="10" aria-hidden="true"><path d="M1 5H21" stroke="var(--violet)" stroke-width="3"/></svg>Spent, actual</li>
+        <li><svg width="22" height="10" aria-hidden="true"><path d="M1 5H21" stroke="var(--violet)" stroke-width="3" stroke-dasharray="7 5"/></svg>Spent, projected</li>
+        <li><svg width="22" height="10" aria-hidden="true"><path d="M1 5H21" stroke="var(--slate)" stroke-dasharray="6 4"/></svg>Total value</li>
+        <li><svg width="10" height="14" aria-hidden="true"><path d="M5 0V14" stroke="var(--slate)" stroke-dasharray="2 3"/></svg>End of period of performance</li>
+      </ul>
+      <div class="fig" id="fig" tabindex="0" role="img" aria-label="${esc(`Line chart of funded value and cumulative spend by month. ${C.headline(r)}. Use the left and right arrow keys to read each month; the monthly table below lists every figure.`)}"><svg aria-hidden="true"></svg><div class="tip" id="tip" hidden></div></div>
+      <p class="sub">Arithmetic only, not contract or legal advice. The contract’s own clauses govern.</p>
+      <div class="tools"><button class="btn" type="button" data-act="svg" data-dl>Download SVG</button><button class="btn" type="button" data-act="print" data-dl>Print or save as PDF</button></div>
+    </div>
+  </div></section>
+  <section class="band tight"><div class="wrap two">
+    <div class="pane"><h2>Notice test, ${esc(C.clause(r)).replace(/FAR [\d.-]+/, m => `<span style="white-space:nowrap">${m}</span>`)}</h2>
+      <dl class="calc">
+        <dt>Cost to date, through ${esc(C.dateLabel(C.monthEnd(r.last)))}</dt><dd>${M$(n.cumCost)}</dd>
+        <dt>+ cost expected ${esc(C.dateLabel(r.winStart))} to ${esc(C.dateLabel(r.winEnd))} (${r.N} days)</dt><dd>${M$(n.window)}</dd>
+        <dt class="sum">= Test amount</dt><dd class="sum">${M$(n.test)}</dd>
+        <dt>${r.lof ? 'Allotted for cost (funding less fee portions)' : 'Estimated cost, exclusive of fee'}</dt><dd>${M$(n.base)}</dd>
+        <dt>× ${pc}% = notice line</dt><dd>${M$(n.line)}</dd>
+      </dl>
+      <p class="verdict">${ns.met ? mark('r', '!', '') : mark('g', '✓', '')}<span>${esc(n.met ? `The test amount is ${M$(n.test - n.line)} over the line (${C.pct(n.base ? n.test / n.base : null)} of ${r.lof ? 'allotted' : 'estimated cost'}).` : `The test amount is ${M$(n.line - n.test)} under the line (${C.pct(n.base ? n.test / n.base : null)} of ${r.lof ? 'allotted' : 'estimated cost'}).`)}</span></p>
+      <p class="sub">${esc(ns.text)}. Cost only, no fee. The next ${r.N} days use ${esc(C.BASIS[r.basis])}. Each month’s test is in the monthly table.</p>
+    </div>
+    <div class="pane"><h2>Run-out</h2>
+      <div class="scroll"><table><thead><tr><th scope="col">Burn</th><th scope="col">A month</th><th scope="col" class="l">Run-out</th></tr></thead><tbody>${C.BASES.map(runRow).join('')}</tbody></table></div>
+      ${v.w ? `<h3 style="margin-top:12px">What-if</h3><p>${esc(C.whatIfText(r, v.w))}</p>` : '<p class="sub">Add a planned funding action in Settings to see the new run-out.</p>'}
+    </div>
+  </div></section>
+  <section class="band tight"><div class="wrap two">
+    <div><h2>Commentary</h2><div class="cmt">${v.cmt.map(p => `<p>${esc(p)}</p>`).join('')}</div><div class="tools"><button class="btn" type="button" data-act="copycmt">Copy commentary</button></div></div>
+    <div><h2>Draft notice</h2><p class="sub" style="margin-bottom:8px">Numbers are filled in. Bracketed parts are for a person to write. Whether to send a notice, and what it says, is a judgment this page does not make; the contract's clauses govern.</p>
+      <div class="draft" id="draft">${esc(v.draft).replace(/\[[^\]]*\]/g, m => `<mark>${m}</mark>`)}</div>
+      <p class="sub" style="margin-top:8px">${esc(ref)}</p>
+      <div class="tools"><button class="btn" type="button" data-act="copydraft">Copy the draft</button></div></div>
+  </div></section>
+  ${lt ? `<section class="band tight"><div class="wrap"><h2>By line</h2><div class="scroll">${lt.html}</div><p class="sub">${esc(lt.note)}</p></div></section>` : ''}
+  <section class="band tight"><div class="wrap"><h2>By month</h2><div class="scroll">${monthsTable(r)}</div>
+    <div class="tools"><button class="btn" type="button" data-act="copymonths">Copy table for Excel</button><button class="btn" type="button" data-act="csvmonths" data-dl>Download CSV</button></div></div></section>`;
+  $$('[data-dl]').forEach(b => { b.hidden = framed; });
+  const fig = $('#fig');
+  const kAt = e => { const rc = fig.getBoundingClientRect(), g = view.g, sc = rc.width / (+fig.querySelector('svg').viewBox.baseVal.width || 1), px = (e.clientX - rc.left) / sc; return Math.floor((px - g.x(0)) / (g.x(1) - g.x(0))); };
+  fig.addEventListener('pointermove', e => { if (view.g) tip(kAt(e)); });
+  fig.addEventListener('pointerleave', () => tip(-1));
+  fig.addEventListener('focus', () => tip(view.r.last - view.r.first));
+  fig.addEventListener('blur', () => tip(-1));
+  fig.addEventListener('keydown', e => { const d = {ArrowRight: 1, ArrowLeft: -1}[e.key]; if (!d) return; e.preventDefault(); tip(Math.max(0, Math.min(view.r.months.length - 1, (view.k == null ? 0 : view.k) + d))); });
+  draw.n = 0; draw();
+  ro = new ResizeObserver(() => draw()); ro.observe($('#fighead'));
+}
+function exportSVG() {
+  const W = 1000, g = chart(view, W), css = `text{font:13px system-ui,sans-serif;fill:#56606c}text.v{font-weight:800;fill:#c9302c}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${g.h + 40}" viewBox="0 -40 ${W} ${g.h + 40}" style="--bg:#fff;--ink:#101418;--slate:#56606c;--rule:#e3e6ea;--panel:#f6f7f9;--violet:#6f56d9;--red:#c9302c"><style>${css}</style><rect y="-40" width="100%" height="100%" fill="#fff"/><text x="10" y="-16" style="font-size:18px;font-weight:800;fill:#101418">${esc(`${view.r.facts.contract || 'Contract'}: funded value and cumulative spend. ${C.headline(view.r)}.`)}</text>${g.svg}</svg>`;
+}
+
+// ---------- controls ----------
+function sync() {
+  for (const k of KEYS) $('#t-' + k).value = S.text[k] || '';
+  $('#b' + {forecast: 'F', t3: '3', t6: '6'}[S.basis]).checked = true;
+  $('#wd').value = S.wd; $('#wa').value = S.wa;
+}
+function load(texts, sample) {
+  S.text = texts; S.sample = !!sample;
+  if (sample) { S.wd = '01/15/2027'; S.wa = '1,500,000'; }
+  sync(); render();
+  const d = view.rd && view.rd.d;
+  for (const b of C.BASES) { const i = $('#b' + {forecast: 'F', t3: '3', t6: '6'}[b]); i.disabled = !!d && !(view.r && view.r.bases[b]); }
+}
+const boxes = () => Object.fromEntries(KEYS.map(k => [k, $('#t-' + k).value]));
+let fileFor = null;
+async function readFile(file, k) {
+  if (!file) return;
+  const refuse = (msg, fix) => paintMsgs({rd: {errors: [{table: $(`.box[data-k="${k}"] label`).textContent, msg, fix}], warnings: [], ignored: []}});
+  if (/\.(xlsx?|xlsm|xlsb|numbers|ods)$/i.test(file.name)) return refuse('Workbooks cannot be read directly.', 'Copy the cells in Excel and paste them into the box, or save the sheet as CSV.');
+  if (file.size > 5e6) return refuse('That file is larger than 5 MB.', 'Paste only the rows you need.');
+  $('#t-' + k).value = await file.text();
+  load(boxes());
+}
+
+$('#set').addEventListener('change', e => {
+  const t = e.target;
+  if (t.name === 'basis') S.basis = t.value;
+  else if (t.id === 'wd') S.wd = t.value.trim();
+  else if (t.id === 'wa') S.wa = t.value.trim();
+  render();
+});
+for (const k of KEYS) {
+  const box = $(`.box[data-k="${k}"]`), ta = $('#t-' + k);
+  ta.addEventListener('paste', () => setTimeout(() => load(boxes()), 0));
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) load(boxes()); });
+  box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('over'); });
+  box.addEventListener('dragleave', () => box.classList.remove('over'));
+  box.addEventListener('drop', e => { e.preventDefault(); box.classList.remove('over'); readFile(e.dataTransfer.files[0], k); });
+}
+$('#file').addEventListener('change', e => { readFile(e.target.files[0], fileFor); e.target.value = ''; });
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  try {
+    if (act === 'go') { $('#data').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); $('#t-facts').focus({preventScroll: true}); }
+    else if (act === 'build') load(boxes());
+    else if (act === 'file') { fileFor = b.dataset.k; $('#file').click(); }
+    else if (act === 'sample') load({...C.SAMPLES}, true);
+    else if (act === 'template') { S.wd = S.wa = ''; load({...C.TEMPLATES}); }
+    else if (act === 'clearwhatif') { S.wd = S.wa = ''; sync(); render(); }
+    else if (act === 'copycmt') await copyText(view.cmt.join('\n\n'), b);
+    else if (act === 'copydraft') await copyText(view.draft, b);
+    else if (act === 'copymonths') await copyText(C.toTSV(C.monthRows(view.r)), b);
+    else if (act === 'csvmonths') download('headroom-months.csv', 'text/csv', C.toCSV(C.monthRows(view.r)));
+    else if (act === 'svg') download('headroom-chart.svg', 'image/svg+xml', exportSVG());
+    else if (act === 'print') window.print();
+  } catch (err) { flash(b, 'That did not work'); }
+});
+
+// On a phone the settings start folded so the answer is on the first screen.
+const narrow = matchMedia('(max-width:600px)'), fold = () => { $('#setd').open = !narrow.matches; };
+fold(); narrow.addEventListener('change', fold);
+new IntersectionObserver(es => document.body.classList.toggle('atdata', es[es.length - 1].isIntersecting)).observe($('#data'));
+load({...C.SAMPLES}, true);
+}
+</script>
+</body>
+</html>
