@@ -236,6 +236,9 @@ const STRONG = ['total', 'totals', 'grand total', 'subtotal', 'sub total', 'sum'
 // Total words: anywhere in a text cell. Weak words: anywhere in a text cell, and need two rows and a tie to the cent.
 const TOTAL_WORDS = ['total', 'totals', 'subtotal', 'sub-total', 'sub total'];
 const WEAK = ['sum', 'overall', 'combined', 'cumulative', 'rollup', 'roll-up', 'summary'];
+// Label columns: besides the date or month and the line, only these columns are read for markers. A type or status column of
+// "ETC" or "Remaining" on every row says nothing about sums.
+const LABEL_COLS = ['description', 'desc', 'element', 'costelement', 'item', 'name', 'label', 'category', 'title', 'task', 'wbs', 'wbsname', 'wbselement', 'account', 'activity'];
 const wordsRe = (list, end) => new RegExp(`(^|[^a-z0-9])(${list.map(w => w.replace(/[\s-]/g, '[\\s_-]?')).join('|')})${end ? '$' : '([^a-z0-9]|$)'}`, 'i');
 const TOTAL_RE = wordsRe(TOTAL_WORDS), TOTAL_END = wordsRe(TOTAL_WORDS, true), WEAK_RE = wordsRe(WEAK);
 const bareLabel = c => String(c).trim().replace(/[\s:;.,*=#-]+$/, '');
@@ -391,7 +394,7 @@ function readTable(kind, text) {
       : `The header row reads: ${head.filter(Boolean).join(', ') || 'nothing'}. This table reads ${sc.reads}. Rename or add columns to match.`);
   out.has = {fee: 'fee' in idx, line: 'line' in idx};
   const colName = i => Object.keys(idx).find(k => idx[k] === i) || head[i] || `column ${i + 1}`;
-  const sums = [], textCols = [...head.keys()].filter(i => i <= lastCol && ![idx[sc.key], idx[A], idx.fee, idx.line].includes(i));
+  const sums = [], textCols = [...head.keys()].filter(i => i <= lastCol && ![idx[sc.key], idx[A], idx.fee, idx.line].includes(i) && LABEL_COLS.includes(norm(head[i])));
   const labels = 'line' in idx || textCols.length > 0; let rounded = 0;
   for (const r of t.rows.slice(1)) {
     // An unquoted "600,000" splits into two cells; read as 600 it would be wrong with no sign, so the whole row is refused.
@@ -431,19 +434,24 @@ function readTable(kind, text) {
     if (!d[0] && !d[1]) return `equals ${what}, ${fm(b)}${fee}`;
     return `is within ${[d[0] ? fm(d[0]) : '', d[1] ? `${fm(d[1])} on the fee` : ''].filter(Boolean).join(' and ')} of ${what}, ${fm(b)}${fee}`;
   };
-  // Sum rows (markers above). Sums run only over ordinary rows. A candidate is tested against all of them, those back to the start
+  // Sum rows (markers above). Sums run only over counted rows. A candidate is tested against all of them, those back to the start
   // of the box or to any earlier candidate (so nested totals tie at every level), forward the same way (a total above its group),
-  // and those of its own month. Every candidate is a boundary, tied or not, so one missed subtotal does not make the next one miss.
-  // Weak-word rows are tested first; one that does not tie is an ordinary row and counts in the sums. A blank fee on a candidate
-  // is not compared. A row with no marker is never tested: one amount per row ties by chance. Running sums keep windows cheap.
+  // and those of its own month. Every candidate not counted is a boundary, tied or not, so one missed subtotal does not make the
+  // next one miss. Weak-word rows are tested first; then the others. A candidate that ends up counted (a weak-word row with no tie,
+  // a total-word row kept as ordinary) is then an ordinary row, and every miss is tested again until nothing changes, so a true
+  // total over such a row ties. A blank fee on a candidate is not compared. A row with no marker is never tested: one amount per
+  // row ties by chance. Running sums keep each window one subtraction.
   const all = [...out.rows, ...sums].sort((a, b) => a.row - b.row), st = new Map(), hit = new Map(), ua = thousands(all, A), uf = thousands(all, 'fee');
   const rows = (a, b) => b - a > 1 ? `the rows from row ${all[a].row} to row ${all[b - 1].row}` : `row ${all[a].row}`;
+  const counts = x => !x.tier || st.get(x) === 'plain' || st.get(x) === 'kept';
   let pre, byMonth, cut;
-  const build = () => {
+  const build = self => { // self: the row under test, never in its own sums
     pre = [[0, 0, 0]]; byMonth = new Map(); cut = [];
     all.forEach((x, i) => {
       const p = pre[i];
-      if (x.tier && st.get(x) !== 'plain') { cut.push(i); pre.push(p); return; }
+      // Every candidate bounds the windows; one that is counted still adds into the windows that span it.
+      if (x.tier || x === self) cut.push(i);
+      if (x === self || !counts(x)) { pre.push(p); return; }
       pre.push([p[0] + x[A], p[1] + x.fee, p[2] + 1]);
       const m = byMonth.get(x.month) || [0, 0, 0]; byMonth.set(x.month, [m[0] + x[A], m[1] + x.fee, m[2] + 1]);
     });
@@ -461,12 +469,25 @@ function readTable(kind, text) {
     // Why it did not tie: a group too small for its marker, or one whose amount ties and whose stated fee does not.
     return [g, g || groups.find(([, c]) => c[2] && both(x, c)) || groups.find(([, c]) => c[2] >= x.need && ties(x[A], c[0], c[2], ua))];
   };
+  const marked = all.filter(x => x.tier), testRow = x => { build(x); const i = all.indexOf(x); return test(i, cut.indexOf(i)); };
+  // A box where every row carries a marker has no rows for a total to be a total of: all are counted, with one note.
+  const none = marked.length && marked.length === all.length;
+  if (none) { for (const x of marked) st.set(x, 'plain'); out.warnings.push({table: T, row: marked[0].row, msg: `Every row carries a total marker (“${marked[0].label || `no ${sc.key}`}” on row ${marked[0].row} and the rest), so none was read as a total; all were counted.`}); }
+  else {
+    build();
+    cut.forEach((i, k) => { const x = all[i]; if (x.tier !== 3) return; const [g] = test(i, k); st.set(x, g ? 'out' : 'plain'); if (g) hit.set(x, g); });
+    build();
+    const r2 = cut.map((i, k) => [all[i], ...test(i, k)]).filter(([x]) => x.tier !== 3);
+    for (const [x, g, why] of r2) { st.set(x, g ? 'out' : x.tier === 2 ? 'kept' : 'refuse'); hit.set(x, why); }
+    for (let again = true; again;) {
+      again = false;
+      for (const x of marked.filter(x => st.get(x) !== 'out')) { const [g, why] = testRow(x); hit.set(x, why); if (g) { st.set(x, 'out'); again = true; } }
+    }
+  }
+  const counted = sum(all.filter(counts), x => x[A]);
   build();
-  cut.forEach((i, k) => { const x = all[i]; if (x.tier !== 3) return; const [g] = test(i, k); st.set(x, g ? 'out' : 'plain'); if (g) hit.set(x, g); });
-  build();
-  cut.forEach((i, k) => { const x = all[i]; if (x.tier === 3) return; const [g, why] = test(i, k); st.set(x, g ? 'out' : x.tier === 2 ? 'kept' : 'refuse'); hit.set(x, why); });
   const name = x => x.label ? `“${x.label}” on row ${x.row}` : `Row ${x.row}, with no ${sc.key},`, still = [], refuse = [];
-  for (const x of all.filter(x => x.tier)) {
+  for (const x of none ? [] : marked) {
     const v = st.get(x), at = {table: T, row: x.row}, h = hit.get(x), [g, c] = h || [];
     if (v === 'plain') { still.push(`“${x.label}” on row ${x.row}`); continue; }
     if (v === 'out') { out.warnings.push({...at, msg: `${name(x)} ${near(x[A], x.fee, c[0], c[1], `the sum of ${g}`, x.fb)}, so it was left out.`}); continue; }
@@ -474,12 +495,12 @@ function readTable(kind, text) {
       : `it equals ${g === 'the other rows' ? 'the one other row' : g}, ${fm(c[0])}, but a name that holds a total word needs two rows to be read as a total`);
     if (v === 'kept') { still.push(`“${x.label}” on row ${x.row}`); out.warnings.push({...at, msg: h ? `“${x.label}” on row ${x.row}: ${part}, so it was counted as an ordinary row.` : `“${x.label}” on row ${x.row} holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.`}); }
     else refuse.push({x, at, head: x.label ? `“${x.label}” makes row ${x.row} a total row` : `Row ${x.row} has no ${sc.key}, which marks a total row`,
-      why: h ? `: ${part}.` : `, but its ${A} of ${fm(x[A])} does not equal the ${fm(span(0, all.length)[0])} the other rows add up to, or any group of them.`});
+      why: h ? `: ${part}.` : `, but its ${A} of ${fm(x[A])} does not equal the ${fm(counted)} the other rows add up to, or any group of them.`});
   }
   // A row with no label, in a table whose other rows have labels, that equals the two or more rows directly above it or directly
   // below it (up to the next candidate or unlabelled row) is counted and named.
   if (all.some(x => !x.tier && !x.nl)) {
-    const bound = all.map((x, i) => (x.tier && st.get(x) !== 'plain') || (!x.tier && x.nl) ? i : -1).filter(i => i >= 0);
+    const bound = all.map((x, i) => (x.tier && !counts(x)) || (!x.tier && x.nl) ? i : -1).filter(i => i >= 0);
     bound.forEach((i, k) => {
       const x = all[i];
       if (x.tier || !x[A]) return;
@@ -490,7 +511,12 @@ function readTable(kind, text) {
       out.warnings.push({table: T, row: x.row, msg: `Row ${x.row} has no label and ${near(x[A], x.fee, g[2][0], g[2][1], `the sum of ${rows(g[0], g[1])}`, x.fb)}. It was counted; remove it if it is a subtotal.`});
     });
   }
-  out.rows = all.filter(x => !x.tier || st.get(x) === 'plain' || st.get(x) === 'kept').map(({label, tier, need, fb, nl, ...r}) => r);
+  // A table with no line or label column: a last row equal to all the rows above it (two or more) is counted and named. One
+  // amount per row ties by chance (about 1 in 100 random funding files), so it is a note, never a drop.
+  const z = all[all.length - 1];
+  if (!labels && z && !z.tier && z[A] && all.length > 2) { const c = span(0, all.length - 1);
+    if (c[2] >= 2 && both(z, c)) { still.push(`row ${z.row}`); out.warnings.push({table: T, row: z.row, msg: `Row ${z.row}, the last row, ${near(z[A], z.fee, c[0], c[1], 'the sum of all the rows above it', z.fb)}. It was counted; remove it if it is a total.`}); } }
+  out.rows = all.filter(counts).map(({label, tier, need, fb, nl, ...r}) => r);
   let left = all.filter(x => st.get(x) === 'out').length;
   // Rollups by line id. Ids are trimmed and lose a trailing separator; dotted ids compare by whole segments, so 1.1 is under 1
   // and 1.10 is not under 1.1. A true dotted parent is left out when it ties to the lines under it and refused when it does not.
@@ -521,17 +547,19 @@ function readTable(kind, text) {
     out.errors.push({...at, msg: h + why + also, fix: x.label ? `Remove the total row${and}. If it is a real line, rename it so its label does not read as a total.`
       : `If row ${x.row} is a total, remove it${and}. If it is not, enter its ${sc.key} as ${sc.key === 'date' ? 'MM/DD/YYYY' : 'MM/YYYY or Mon YYYY'}.`});
   }
-  // A money column that never falls over six or more months and at least doubles may be running totals pasted as monthly amounts.
+  // A money column that never falls over six or more months and at least doubles (actuals: four months and at least triples)
+  // may be running totals pasted as monthly amounts.
   for (const k of [A, ...(out.has.fee ? ['fee'] : [])]) {
     const by = new Map();
     for (const r of out.rows) by.set(r.month, (by.get(r.month) || 0) + r[k]);
     const ms = [...by.keys()].sort((a, b) => a - b), v = ms.map(m => by.get(m));
-    if (ms.length >= 6 && v[0] > 0 && v.every((x, i) => !i || x >= v[i - 1]) && v[v.length - 1] >= 2 * v[0])
+    if (v[0] > 0 && v.every((x, i) => !i || x >= v[i - 1]) && ((ms.length >= 6 && v[v.length - 1] >= 2 * v[0]) || (kind === 'actuals' && ms.length >= 4 && v[v.length - 1] >= 3 * v[0])))
       out.warnings.push({table: T, col: head[idx[k]], msg: `The ${k} never falls across the ${ms.length} months from ${monthLabel(ms[0])} to ${monthLabel(ms[ms.length - 1])}. If these are running totals, paste the amount for each ${kind === 'funding' ? 'action' : 'month'} instead.`});
   }
   if (!out.errors.length && !out.rows.length && kind !== 'forecast') return fail('No usable rows were found.', 'Add at least one row under the header.');
   // One line to check the read at a glance, with the same figures as the notes.
-  if (!out.errors.length && out.rows.length) out.summary = `${plural(out.rows.length, 'row')} read, ${fm(sum(out.rows, r => r[A]))}${left ? `; ${plural(left, 'total row')} left out` : ''}`;
+  out.left = left;
+  if (!out.errors.length && out.rows.length) out.summary = boxLine(out.rows, A, left);
   return out;
 }
 
@@ -579,6 +607,9 @@ function readFacts(text) {
   return out;
 }
 
+// The check line under a box: rows used, their sum, total rows left out, and rows read but not used.
+const boxLine = (rows, A, left, unused) => { const v = sum(rows, r => r[A]); return `${plural(rows.length, 'row')} used, ${(hasCents(v) ? cents : money)(v)}${left ? `; ${plural(left, 'total row')} left out` : ''}${unused ? `; ${unused} not used, see the notes` : ''}`; };
+
 // Read all four boxes and check them against each other. Returns {d, errors, warnings, ignored}.
 function readAll(texts) {
   const F = readFacts(texts.facts), tabs = {funding: readTable('funding', texts.funding), actuals: readTable('actuals', texts.actuals), forecast: readTable('forecast', texts.forecast)};
@@ -593,6 +624,8 @@ function readAll(texts) {
   if (early.length) w('Forecast', `${early.length} forecast row${early.length > 1 ? 's' : ''} fall on or before ${monthLabel(last)}, the last actual month, so actuals were used there.`);
   if (late.length) w('Forecast', `${late.length} forecast row${late.length > 1 ? 's' : ''} fall after the end of the period of performance (${dateLabel(f.pop_end.day)}) and were left out.`);
   forecast = forecast.filter(r => r.month > last && r.month <= f.pop_end.month);
+  // The forecast line states the rows and dollars the engine uses; the rows it drops are counted in the notes above.
+  if (tabs.forecast.summary) out.checks.forecast = forecast.length || early.length + late.length ? boxLine(forecast, 'cost', tabs.forecast.left, early.length + late.length) : '';
   if (forecast.length) {
     const have = new Set(forecast.map(r => r.month)), fs = Math.min(...have), fe = Math.max(...have), range = (a, b) => Array.from({length: Math.max(0, b - a + 1)}, (_, k) => a + k);
     const before = range(last + 1, fs - 1), gaps = range(fs + 1, fe - 1).filter(i => !have.has(i));
@@ -992,7 +1025,7 @@ forecast: `month,line,cost,fee
 
 return {parseNumber, readMoney, parseTable, parseDate, parseMonth, readTable, readFacts, readAll, readWhatIf, analyze, whatIf, byLine, windowCost, monthLabel, dateLabel, monthEnd, ym, dim,
   esc, joinAnd, money, cents, fmt, shown, shownAs, pct, compact, clause, noticeCalc, verdict, tiles, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, draftHTML, sampleState, sampleNote, clearSample, twoWay, monthList,
-  mark, monthsHTML, linesHTML, chartSVG, exportSVG, safeCell, toTSV, toCSV, STRONG, TOTAL_WORDS, WEAK, monthRows, SAMPLES, SAMPLE_WHATIF, TEMPLATES, BASES, BASIS, PART};
+  mark, monthsHTML, linesHTML, chartSVG, exportSVG, safeCell, toTSV, toCSV, STRONG, TOTAL_WORDS, WEAK, LABEL_COLS, monthRows, SAMPLES, SAMPLE_WHATIF, TEMPLATES, BASES, BASIS, PART};
 })();
 if (typeof module !== 'undefined') module.exports = HeadroomCore;
 </script>
@@ -1077,7 +1110,8 @@ function paintMsgs(v) {
   const note = w => `<li>${esc(where(w) + w.msg)}</li>`;
   if (rd.warnings.length) h += `<div class="msg"><b>Check these</b><ul>${rd.warnings.slice(0, 6).map(note).join('')}</ul>${rd.warnings.length > 6 ? `<details><summary>And ${rd.warnings.length - 6} more.</summary><ul>${rd.warnings.slice(6).map(note).join('')}</ul></details>` : ''}</div>`;
   $('#msgs').innerHTML = h;
-  for (const k of ['funding', 'actuals', 'forecast']) $('#chk-' + k).textContent = (rd.checks && rd.checks[k]) || '';
+  // A refused file drop has no checks: the lines of the boxes it did not change stay.
+  if (rd.checks) for (const k of ['funding', 'actuals', 'forecast']) { const c = $('#chk-' + k); c.textContent = rd.checks[k] || ''; delete c.dataset.stale; }
   // Point each box, and each what-if field, at its own error.
   const bad = new Set(rd.errors.map(e => BOX[e.table]).filter(Boolean));
   for (const k of KEYS) { const t = $('#t-' + k); if (bad.has(k)) { t.setAttribute('aria-invalid', 'true'); t.setAttribute('aria-describedby', 'msgs'); } else { t.removeAttribute('aria-invalid'); t.removeAttribute('aria-describedby'); } }
@@ -1203,7 +1237,7 @@ let fileFor = null;
 async function readFile(file, k) {
   if (!file) return;
   const refuse = (msg, fix) => paintMsgs({rd: {errors: [{table: $(`.box[data-k="${k}"] label`).textContent, msg, fix}], warnings: [], ignored: []}});
-  if (/\.(xlsx?|xlsm|xlsb|numbers|ods)$/i.test(file.name)) return refuse('Workbooks cannot be read directly.', 'Copy the cells in Excel and paste them into the box, or save the sheet as CSV.');
+  if (/\.(xlsx?|xlsm|xlsb|numbers|ods)$/i.test(file.name)) return refuse(`${file.name} was not read: workbooks cannot be read directly.`, 'Copy the cells in Excel and paste them into the box, or save the sheet as CSV.');
   if (file.size > 5e6) return refuse('That file is larger than 5 MB.', 'Paste only the rows you need.');
   $('#t-' + k).value = await file.text();
   load(boxes());
@@ -1219,6 +1253,8 @@ $('#set').addEventListener('change', e => {
 for (const k of KEYS) {
   const box = $(`.box[data-k="${k}"]`), ta = $('#t-' + k);
   ta.addEventListener('paste', () => setTimeout(() => load(boxes()), 0));
+  // Typing makes the check line stale until the next build.
+  ta.addEventListener('input', () => { const c = $('#chk-' + k); if (c && c.textContent && !c.dataset.stale) { c.dataset.stale = 1; c.textContent = 'Changed since the last build. Build the analysis to check it again.'; } });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) load(boxes()); });
   box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('over'); });
   box.addEventListener('dragleave', () => box.classList.remove('over'));

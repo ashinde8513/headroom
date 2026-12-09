@@ -768,9 +768,9 @@ test('R3 1b: Sum, ITD, Cumulative and To date count only as the whole label; a n
   // "Sum" counts only as the whole label, so "Sum Systems" 50 is an ordinary row with no note. Total 150 = 100 + 50: left out.
   const rd = r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Sum Systems,50\n01/04/2027,Total,150\n'});
   assert.deepEqual([funded(rd), msgs(rd).filter(m => m.startsWith('“'))], [150, ['“Total” on row 4 equals the sum of the other rows, $150, so it was left out.']]);
-  // "Total station survey" 50 holds a total word (T3): kept with a note, and not summed, so Total 150 against 100 is refused.
-  const e = r3({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Total station survey,50\n01/04/2027,Total,150\n'});
-  assert.deepEqual([e.errors.length, e.errors[0].row, msgs(e)[0]], [1, 4, '“Total station survey” on row 3 holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.']);
+  // "Total station survey" 50 holds a total word (T3): kept with a note, and then counted, so Total 150 = 100 + 50 is left out (round 6).
+  const e = r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Total station survey,50\n01/04/2027,Total,150\n'});
+  assert.deepEqual([funded(e), msgs(e)[0]], [150, '“Total station survey” on row 3 holds a total word but does not equal a sum of other rows, so it was counted as an ordinary row.']);
   // "Total" alone, equal to one other row (100), may tie to one row: left out.
   assert.equal(funded(r3ok({funding: 'date,line,amount\n01/04/2027,0001,100\n01/04/2027,Total,100\n'})), 100);
   // "Sum Systems" equal to the single other row is an ordinary row: 100 + 100 = 200. "Sum" alone may tie to one row: 100.
@@ -1044,17 +1044,19 @@ test('R5 A6: four-digit CLIN over two-digit SLIN numbers; shorter ids are not', 
 
 test('R5 C: a row with no marker is ordinary, whatever its amount equals', () => {
   // No line column: 600,000 + 400,000 and a third row of 1,000,000 are three actions, 2,000,000, with no note.
+  // Round 6 item 5: with no label column, a last row equal to all the rows above it is named in a note, and still counted.
   let rd = r3ok({funding: `date,amount,fee\n${D1},600000,42000\n${D1},400000,28000\n${D1},1000000,70000\n`});
-  assert.deepEqual([funded(rd), q4(rd)], [2000000, []]);
+  assert.deepEqual([funded(rd), q4(rd)], [2000000, ['Row 4, the last row, equals the sum of all the rows above it, $1,000,000 with fee $70,000. It was counted; remove it if it is a total.']]);
   rd = r3ok({funding: FD + `${D1},0003,1000000,70000\n`});
   assert.deepEqual([funded(rd), q4(rd)], [2000000, []]);
 });
 
 test('R5 D: a refusal names every other candidate still counted, and its fix reaches the right figure', () => {
   // Labor 60,000; "Total labor" 60,000 ties one row only (needs two), so counted; Material 30,000; Total 95,000 ties nothing.
+  // The refusal quotes the rows counted: 60 + 60 + 30 = 150,000.
   const t = 'month,element,cost\n01/2027,Labor,60000\n01/2027,Total labor,60000\n01/2027,Material,30000\n01/2027,Total,95000\n';
   const e = r3({actuals: t}).errors[0];
-  assert.equal(e.msg, '“Total” makes row 5 a total row, but its cost of $95,000 does not equal the $90,000 the other rows add up to, or any group of them. Rows that may also be totals and are still counted: “Total labor” on row 3.');
+  assert.equal(e.msg, '“Total” makes row 5 a total row, but its cost of $95,000 does not equal the $150,000 the other rows add up to, or any group of them. Rows that may also be totals and are still counted: “Total labor” on row 3.');
   assert.equal(e.fix, 'Remove the total row, and any row named above that is also a total. If it is a real line, rename it so its label does not read as a total.');
   // Removing both gives 60 + 30 = 90,000.
   assert.equal(costs(r3ok({actuals: 'month,element,cost\n01/2027,Labor,60000\n01/2027,Material,30000\n'})), 90000);
@@ -1064,10 +1066,10 @@ test('R5 D: a refusal names every other candidate still counted, and its fix rea
 
 test('R5 E: one check line per box with the same figures as the notes', () => {
   // FD plus a tied Total: 2 rows, 1,000,000, 1 left out. A SLIN parent: 2 rows, 600,000, 1 left out.
-  assert.equal(r3ok({funding: FD + `${D1},Total,1000000,70000\n`}).checks.funding, '2 rows read, $1,000,000; 1 total row left out');
-  assert.equal(r3ok({funding: `date,line,amount\n${D1},0001,600000\n${D1},0001AA,400000\n${D1},0001AB,200000\n`}).checks.funding, '2 rows read, $600,000; 1 total row left out');
+  assert.equal(r3ok({funding: FD + `${D1},Total,1000000,70000\n`}).checks.funding, '2 rows used, $1,000,000; 1 total row left out');
+  assert.equal(r3ok({funding: `date,line,amount\n${D1},0001,600000\n${D1},0001AA,400000\n${D1},0001AB,200000\n`}).checks.funding, '2 rows used, $600,000; 1 total row left out');
   // Actuals: 90 + 95 + 99 + 40 + 42 + 44 = 410,000 over 6 rows, nothing left out.
-  assert.equal(r3ok({}).checks.actuals, '6 rows read, $410,000');
+  assert.equal(r3ok({}).checks.actuals, '6 rows used, $410,000');
 });
 
 test('R5 F: a month that cannot be run is never named as met, in the slab, the commentary or the table', () => {
@@ -1083,6 +1085,73 @@ test('R5 F: a month that cannot be run is never named as met, in the slab, the c
 });
 
 test('R5 G: the README prints every marker word the code uses', () => {
-  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8').toLowerCase();
-  for (const w of [...C.STRONG, ...C.TOTAL_WORDS, ...C.WEAK]) assert.ok(readme.includes(w), w);
+  // Only the Sum rows section counts, and each entry must appear as whole words ("all" inside "allowance" does not count).
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8'), sec = readme.slice(readme.indexOf('### Sum rows'), readme.indexOf('\n## ', readme.indexOf('### Sum rows'))).toLowerCase();
+  assert.ok(sec.length > 500, 'the Sum rows section is there');
+  const whole = w => new RegExp(`(^|[^a-z0-9])${w.replace(/[-]/g, '\\-')}([^a-z0-9]|$)`).test(sec);
+  for (const w of [...C.STRONG, ...C.TOTAL_WORDS, ...C.WEAK, ...C.LABEL_COLS]) assert.ok(whole(w), w);
+  assert.ok(!whole('zzz all lines zzz'), 'the check rejects a phrase that is not there');
+});
+
+// ---------- fix round 6 ----------
+const act = t => C.readTable('actuals', t), tot = (o, k = 'cost') => Math.round(o.rows.reduce((a, r) => a + r[k], 0) * 100) / 100;
+
+test('R6 1: a true total over a real row whose name holds a marker word ties, and a refusal quotes the rows counted', () => {
+  // Weak "Summary" over Labor and "Overall program management": 60,000 + 5,000 = 65,000 and 62,000 + 5,000 = 67,000. Forecast 132,000.
+  let o = C.readTable('forecast', 'month,element,cost\n04/2027,Labor,60000\n04/2027,Overall program management,5000\n04/2027,Summary,65000\n05/2027,Labor,62000\n05/2027,Overall program management,5000\n05/2027,Summary,67000\n');
+  assert.deepEqual([o.errors, tot(o), o.summary], [[], 132000, '4 rows used, $132,000; 2 total rows left out']);
+  // Overall 15,000 = 10,000 + 5,000; Combined 42,000 = 40,000 + 2,000.
+  assert.equal(tot(act('month,element,cost\n01/2027,Labor,10000\n01/2027,Overall program management,5000\n01/2027,Overall,15000\n')), 15000);
+  assert.equal(tot(act('month,element,cost\n01/2027,Labor,40000\n01/2027,Summary report,2000\n01/2027,Combined,42000\n')), 42000);
+  // Over "Total station survey": 10,000.25 + 20,000.50 + 5,000.10 = 35,000.85, for a weak, an ending and a mid total word.
+  for (const l of ['Combined', 'Program total', 'Total cost'])
+    assert.equal(tot(act(`month,element,cost\n01/2027,Labor,10000.25\n01/2027,Material,20000.50\n01/2027,Total station survey,5000.10\n01/2027,${l},35000.85\n`)), 35000.85, l);
+  // Monthly: 60,000.10 + 5,000.20 + 30,000 = 95,000.30 and 62,000.10 + 5,000.20 + 31,000 = 98,000.30. Total 193,000.60.
+  o = act('month,element,cost\n01/2027,Labor,60000.10\n01/2027,Total station survey,5000.20\n01/2027,Material,30000\n01/2027,Total cost,95000.30\n02/2027,Labor,62000.10\n02/2027,Total station survey,5000.20\n02/2027,Material,31000\n02/2027,Total cost,98000.30\n');
+  assert.equal(tot(o), 193000.6);
+  assert.ok(!o.warnings.some(w => w.msg.startsWith('“Total cost”') && /does not equal/.test(w.msg)), 'no note says a true total equals nothing');
+  // Strong "Total" 15,000 = 10,000 + 5,000: left out. At 17,000 (past the 2 x $500 rounding allowance) it is refused, quoting the 15,000 counted.
+  assert.equal(tot(act('month,element,cost\n01/2027,Labor,10000\n01/2027,Total station survey,5000\n01/2027,Total,15000\n')), 15000);
+  assert.equal(act('month,element,cost\n01/2027,Labor,10000\n01/2027,Total station survey,5000\n01/2027,Total,17000\n').errors[0].msg,
+    '“Total” makes row 4 a total row, but its cost of $17,000 does not equal the $15,000 the other rows add up to, or any group of them. Rows that may also be totals and are still counted: “Total station survey” on row 3.');
+});
+
+test('R6 3: a strong word in a column the page does not read marks nothing; a box where every row is marked counts them all', () => {
+  // 100,000 + 110,000 + 120,000 = 330,000 with a type column of ETC; 600,000 + 400,000 with status Remaining or applies_to All.
+  assert.equal(tot(C.readTable('forecast', 'month,line,cost,type\n04/2027,0001,100000,ETC\n05/2027,0001,110000,ETC\n06/2027,0001,120000,ETC\n')), 330000);
+  assert.equal(tot(C.readTable('funding', 'date,line,amount,status\n10/01/2026,0001,600000,Obligated\n01/04/2027,0002,400000,Remaining\n'), 'amount'), 1000000);
+  assert.equal(tot(C.readTable('funding', 'date,line,amount,applies_to\n10/01/2026,0001,600000,0001\n01/04/2027,0001,400000,All\n'), 'amount'), 1000000);
+  // Line "All" on every row: there is nothing for a total to be a total of. 500,000 + 500,000 = 1,000,000, with one note.
+  const o = C.readTable('funding', 'date,line,amount\n10/01/2026,All,500000\n01/04/2027,All,500000\n');
+  assert.deepEqual([o.errors, tot(o, 'amount'), o.warnings.map(w => w.msg)], [[], 1000000, ['Every row carries a total marker (“All” on row 2 and the rest), so none was read as a total; all were counted.']]);
+});
+
+test('R6 4: the forecast line states the rows and dollars the engine uses', () => {
+  // Actuals end Mar 2027, the period ends Dec 2027. Feb and Mar 2027 (early) and Jan 2028 (late) are not used: 2 rows, 300,000.
+  const rd = r3ok({forecast: 'month,cost\n02/2027,100000\n03/2027,100000\n04/2027,150000\n05/2027,150000\n01/2028,50000\n'});
+  assert.equal(rd.checks.forecast, '2 rows used, $300,000; 3 not used, see the notes');
+  assert.equal(sum3(rd.d.forecast, 'cost'), 300000);
+});
+
+test('R6 5: a last row equal to all rows above it in a table with no label column, and running totals in actuals from four months', () => {
+  const F = t => r3ok({funding: t});
+  assert.ok(msgs(F(`date,amount\n${D1},600000\n${D1},400000\n${D1},1000000\n`)).includes('Row 4, the last row, equals the sum of all the rows above it, $1,000,000. It was counted; remove it if it is a total.'));
+  // Only the last row: 1,000,000 first, then 600,000 and 400,000, gets no such note.
+  assert.ok(!msgs(F(`date,amount\n${D1},1000000\n${D1},600000\n${D1},400000\n`)).some(m => m.includes('the last row')));
+  // 100, 210, 330, 450 thousand: four months, never falling, 4.5 times the first. 100, 120, 150, 200: only twice, no note.
+  const run = v => msgs(r3ok({actuals: 'month,cost\n' + v.map((x, i) => `0${i + 1}/2027,${x}000`).join('\n') + '\n', forecast: ''}));
+  assert.ok(run([100, 210, 330, 450]).includes('The cost never falls across the 4 months from Jan 2027 to Apr 2027. If these are running totals, paste the amount for each month instead.'));
+  assert.ok(!run([100, 120, 150, 200]).some(m => m.includes('never falls')));
+});
+
+test('R6 6: the box line goes stale on typing, and a refused file drop keeps the other boxes\' lines', () => {
+  // UI code: checked in the source, and by hand in a browser (see PROJECT_STATE).
+  assert.match(html, /ta\.addEventListener\('input', \(\) => \{ const c = \$\('#chk-' \+ k\)/);
+  assert.match(html, /if \(rd\.checks\) for \(const k of \['funding', 'actuals', 'forecast'\]\)/);
+  assert.match(html, /\$\{file\.name\} was not read: workbooks cannot be read directly\./);
+});
+
+test('R6 2: whole-thousand rows and a total each rounded to thousands still tie (the rounding rule was kept)', () => {
+  // 12,000 + 17,000 = 29,000 shown; the true sum rounds to 30,000. Two rows allow 2 x 500 = 1,000: Total left out, 29,000.
+  assert.equal(tot(act('month,element,cost\n01/2027,Labor,12000\n01/2027,Material,17000\n01/2027,Total,30000\n')), 29000);
 });
