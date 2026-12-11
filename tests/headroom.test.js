@@ -1294,29 +1294,24 @@ test('R9 1: totals the naming scan missed are counted and named: over rollups, a
 });
 
 // ---------- fix round 10: the warning under the headline, and tests the scan needs ----------
-test('R10 1: a row that may be a total is flagged under the headline, in the box line, the commentary and the draft, with the date moving the right way', () => {
-  // Run-out under each basis with the flagged row and without it. Funding counted twice raises the funds, so the date it gives is
-  // later than the real one; actual cost or forecast counted twice raise the spend, so the date is earlier.
-  const runs = rd => C.BASES.map(b => { const r = C.analyze(rd.d, {basis: b}); return r.basis === b ? r.bases[b].runOut ?? Infinity : null; });
+test('R10 1: a row that may be a total is flagged under the headline, in the box line, the commentary and the draft', () => {
+  const END = ' A total that is counted adds its amount twice, so the result shown may be wrong.';
   const cases = [
-    ['funding', 'date,line,amount,fee,notes\n10/01/2026,0001,600000,42000,\n01/04/2027,0002,400000,28000,\n01/04/2027,,1000000,70000,Total\n', 4, 'Check before you rely on this result: funding row 4 may be a total and was counted. If it is, the funding is overstated and the funds run out earlier than shown.', 1],
-    ['actuals', 'month,line,cost,fee\n01/2027,0001,90000,6300\n01/2027,0002,40000,2800\n02/2027,0001,95000,6650\n02/2027,0002,42000,2940\n03/2027,0001,99000,6930\n03/2027,0002,44000,3080\n03/2027,,143000,10010\n', 8, 'Check before you rely on this result: actual cost row 8 may be a total and was counted. If it is, the cost is overstated and the funds run out later than shown.', -1],
-    ['forecast', 'month,cost,fee\n04/2027,150000,10500\n05/2027,150000,10500\n06/2027,150000,10500\n07/2027,450000,31500\n', 5, 'Check before you rely on this result: forecast row 5 may be a total and was counted. If it is, the forecast is overstated and the funds run out later than shown.', -1]];
-  for (const [k, t, row, line, way] of cases) {
+    ['funding', 'date,line,amount,fee,notes\n10/01/2026,0001,600000,42000,\n01/04/2027,0002,400000,28000,\n01/04/2027,,1000000,70000,Total\n', 4, 'Check before you rely on this result: funding row 4 may be a total and was counted.' + END],
+    ['actuals', 'month,line,cost,fee\n01/2027,0001,90000,6300\n01/2027,0002,40000,2800\n02/2027,0001,95000,6650\n02/2027,0002,42000,2940\n03/2027,0001,99000,6930\n03/2027,0002,44000,3080\n03/2027,,143000,10010\n', 8, 'Check before you rely on this result: actual cost row 8 may be a total and was counted.' + END],
+    ['forecast', 'month,cost,fee\n04/2027,150000,10500\n05/2027,150000,10500\n06/2027,150000,10500\n07/2027,450000,31500\n', 5, 'Check before you rely on this result: forecast row 5 may be a total and was counted.' + END]];
+  for (const [k, t, row, line] of cases) {
     const rd = r3ok({[k]: t}), clean = r3ok({[k]: t.split('\n').filter((l, i) => i !== row - 1).join('\n')}), r = C.analyze(rd.d, {basis: 'forecast'});
     assert.equal(rd.check, line, k); assert.equal(clean.check, '', k);
     assert.match(rd.checks[k], /; 1 row may be a total, see the notes$/, k);
-    const a = runs(rd), b = runs(clean);
-    // way 1: the date with the row is the same or later than without it, and later under at least one basis; way -1: the reverse.
-    assert.ok(a.every((x, i) => x == null || Math.sign(x - b[i]) !== -way) && a.some((x, i) => x != null && Math.sign(x - b[i]) === way), `${k}: ${a} against ${b}`);
     assert.equal(C.commentary(r, null, '', rd.check)[0], line, k);
     assert.ok(C.draftNotice(r, '', rd.check).startsWith(`[${line}]\n\n[Date]`), k);
   }
-  // Two boxes, two rows in one: one line, a sentence per box. Nothing on the sample.
+  // Two boxes, two rows in one: a sentence per box, then the closing sentence once. Nothing on the sample.
   const two = r3ok({funding: cases[0][1].replace('Total\n', 'Total\n01/05/2027,,1000000,70000,Total\n'), actuals: cases[1][1]});
-  assert.match(two.check, /^Check before you rely on this result: funding rows 4 and 5 may be totals and were counted\. If they are, the funding is overstated and the funds run out earlier than shown\. Actual cost row 8 /);
+  assert.equal(two.check, 'Check before you rely on this result: funding rows 4 and 5 may be totals and were counted. Actual cost row 8 may be a total and was counted.' + END);
   assert.equal(C.readAll(C.SAMPLES).check, '');
-  // The page puts the line under the headline as a link to the notes, announces it once, and the notes take focus.
+  // The page puts the line under the headline as a link to the notes, announces it on each repaint, and the notes take focus.
   assert.match(html, /<h1>\$\{esc\(C\.headline\(r\)\)\}<\/h1>\n\s+\$\{check \? `<p class="chk"><a href="#msgs" data-act="notes" tabindex="0">/);
   assert.match(html, /if \(v\.rd\.check\) say\(v\.rd\.check\);/);
   assert.match(html, /<div id="msgs" aria-live="polite" tabindex="-1">/);
@@ -1344,4 +1339,40 @@ test('R10 3: a total word over a line-id rollup is named with a true note (r10-0
   const o = C.readTable('funding', 'date,line,description,amount\n01/15/2027,0001,CLIN 0001,500000\n01/15/2027,0001AA,SLIN AA,200000\n01/15/2027,0001AB,SLIN AB,300000\n02/10/2027,0002,CLIN 0002,400000\n03/01/2027,,Total funded,900000\n');
   assert.deepEqual([tot(o, 'amount'), o.summary, o.warnings.map(w => w.msg)], [1800000, '4 rows used, $1,800,000; 1 total row left out; 1 row may be a total, see the notes',
     ['Line 0001 equals the sum of lines 0001AA and 0001AB under it, $500,000, so its rows were left out.', 'Row 6 (“Total funded”) equals the sum of all the rows above it, $900,000. It was counted. If it is a total, remove it and build again.']]);
+});
+
+// ---------- fix round 11: the line states no direction, and the box lines keep their own style ----------
+test('R11 1: which rows reach the line, the closing sentence once, and the forecast sentence under every basis', () => {
+  const END = 'A total that is counted adds its amount twice, so the result shown may be wrong.';
+  // r11-02: forecast totals on the last actual month of the sample are named in the notes but not used, so no line.
+  const fc = C.SAMPLES.forecast.replace(/\n?$/, '\n') + '11/2026,,100000,7000\n11/2026,,200000,14000\n11/2026,,300000,21000\n';
+  const r11 = C.readAll({...C.SAMPLES, forecast: fc});
+  assert.ok(C.readTable('forecast', fc).maybe.length > 0);
+  assert.equal(r11.check, '');
+  // A total-word row that ties to nothing is counted and kept, and reaches the line.
+  const kept = r3ok({actuals: 'month,element,cost\n01/2027,Labor,10000\n01/2027,Material,20000\n01/2027,Total cost,45000\n'});
+  assert.equal(kept.check, `Check before you rely on this result: actual cost row 4 may be a total and was counted. ${END}`);
+  // Rows left out, by a rollup (row 2, a kept total word on line 0001) or as a tied total (row 4), are not in the line.
+  assert.equal(r3ok({funding: 'date,line,description,amount\n01/15/2027,0001,Total base,500000\n01/15/2027,0001AA,SLIN AA,200000\n01/15/2027,0001AB,SLIN AB,300000\n01/20/2027,0002,CLIN 0002,400000\n'}).check, '');
+  assert.equal(r3ok({actuals: 'month,element,cost\n01/2027,Labor,10000\n01/2027,Material,20000\n01/2027,Total,30000\n'}).check, '');
+  // Three boxes: the closing sentence once, at the end.
+  const three = r3ok({funding: 'date,amount,notes\n10/01/2026,600000,\n01/04/2027,400000,\n01/04/2027,1000000,Total\n', actuals: 'month,line,cost\n10/2026,0001,81000\n10/2026,0002,31000\n11/2026,0001,83000\n11/2026,0002,34000\n12/2026,0001,86000\n12/2026,0002,37000\n01/2027,0001,90000\n01/2027,0002,40000\n02/2027,0001,95000\n02/2027,0002,42000\n03/2027,0001,99000\n03/2027,0002,44000\n03/2027,,143000\n',
+    forecast: 'month,cost,fee\n04/2027,150000,10500\n05/2027,150000,10500\n06/2027,150000,10500\n07/2027,450000,31500\n'});
+  assert.equal(three.check.split(END).length, 2); assert.ok(three.check.endsWith(END));
+  assert.match(three.check, /^Check before you rely on this result: funding row 4 .* Actual cost row 14 .* Forecast row 5 may be a total and was counted\. A total/);
+  // The trailing averages do not project from the forecast, but the run-out table and the commentary still give its run-out, so the
+  // forecast sentence stays under every basis, and the line, the commentary and the draft carry the same sentence.
+  for (const b of C.BASES) { const r = C.analyze(three.d, {basis: b});
+    assert.equal(r.basis, b); assert.equal(C.commentary(r, null, '', three.check)[0], three.check, b); assert.ok(C.draftNotice(r, '', three.check).startsWith(`[${three.check}]`), b);
+    if (b !== 'forecast') assert.match(C.commentary(r, null, '', '')[1], /Under the forecast \(/, b); }
+  assert.match(html, /const check = v\.rd\.check; v\.draft = C\.draftNotice\(r, v\.note, check\); v\.cmt = C\.commentary\(r, v\.w, v\.note, check\);/);
+});
+
+test('R11 2: the headline line style is scoped to the headline, and its pointer to the notes is not printed', () => {
+  const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
+  const sel = [...css.matchAll(/([^{}]*\.chk[^{}]*)\{/g)].flatMap(m => m[1].replace(/^@media[^{]*/, '').split(',')).map(x => x.trim()).filter(x => x.includes('.chk'));
+  assert.ok(sel.length >= 3);
+  for (const x of sel) assert.match(x, /^(\.slab|\.box) \.chk|^\.chk \.to$/, x);
+  assert.match(css, /@media print\{[^}]*\.chk \.to[,{]/);
+  assert.match(html, /<span class="to"> See the notes\.<\/span><\/a><\/p>/);
 });

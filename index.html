@@ -69,8 +69,8 @@ button,input,textarea{font:inherit;color:inherit}
 .kpi b{display:block;font-size:26px;font-weight:800;line-height:1.2;white-space:nowrap;font-variant-numeric:tabular-nums}
 .kpi i{display:block;font-style:normal;font-size:13px;overflow-wrap:anywhere}
 .dn{color:#8f1d1a}.up{color:#14562f}
-.chk{font-size:15px;font-weight:700;background:rgba(255,255,255,.55);border-left:4px solid #8f1d1a;border-radius:10px;padding:8px 12px;overflow-wrap:anywhere}
-.chk a{color:inherit}.slab a:focus-visible{outline-color:var(--slabink)}
+.slab .chk{font-size:15px;font-weight:700;background:rgba(255,255,255,.55);border-left:4px solid #8f1d1a;border-radius:10px;padding:8px 12px;overflow-wrap:anywhere}
+.slab .chk a{color:inherit}.slab a:focus-visible{outline-color:var(--slabink)}
 .pane{border:1px solid var(--rule);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
 .sub{font-size:13px;color:var(--slate)}
 .fig{position:relative;outline:none}
@@ -133,7 +133,7 @@ textarea{display:block;width:100%;min-height:180px;font:13px/1.5 ui-monospace,SF
 /* On a phone the main button floats in thumb reach; a very short window keeps it in the header. */
 @media(max-width:600px) and (min-height:480px){.acts .btn.primary{position:fixed;left:16px;right:16px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:4;box-shadow:0 8px 24px rgba(0,0,0,.28)}html{scroll-padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}body{padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}.atdata .acts .btn.primary{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-@media print{.acts,.set-band,#data,.tools,.tip{display:none!important}.band{padding:10px 0}.slab,.kpi,.tone{-webkit-print-color-adjust:exact;print-color-adjust:exact}.scroll{overflow:visible}.pane,.slab{break-inside:avoid}h2,h3{break-after:avoid}table{font-size:10.5px}th,td{padding:4px 5px}}
+@media print{.acts,.set-band,#data,.tools,.tip,.chk .to{display:none!important}.band{padding:10px 0}.slab,.kpi,.tone{-webkit-print-color-adjust:exact;print-color-adjust:exact}.scroll{overflow:visible}.pane,.slab{break-inside:avoid}h2,h3{break-after:avoid}table{font-size:10.5px}th,td{padding:4px 5px}}
 </style>
 </head>
 <body>
@@ -547,7 +547,7 @@ function readTable(kind, text) {
     out.warnings.push({table: T, row: x.row, msg: `Row ${x.row}${x.tx ? ` (“${x.tx}”)` : ''} equals the sum of ${g}, ${fm(c[0])}${fee}. It was counted. If it is a total, remove it${x.tier ? '' : ', or label it Total in the line or a description column'} and build again.`}); }
   out.rows = out.rows.filter(r => !gone.has(nid(r.ln)));
   // Rows counted with a note that they may be totals: named here, or a total-word row that tied to nothing.
-  out.maybe = all.filter(x => (named.has(x) || st.get(x) === 'kept') && !gone.has(nid(x.ln))).map(({row, month, [A]: v}) => ({row, month, v}));
+  out.maybe = all.filter(x => (named.has(x) || st.get(x) === 'kept') && !gone.has(nid(x.ln))).map(({row, month}) => ({row, month}));
   // A refusal names every other row that may be a total and is still counted, so removing all of them reaches the right figure.
   for (const {x, at, head: h, why} of refuse) {
     const also = still.length ? ` Rows that may also be totals and are still counted: ${joinAnd(still)}.` : '', and = still.length ? ', and any row named above that is also a total' : '';
@@ -618,15 +618,14 @@ function readFacts(text) {
 
 // The check line under a box: rows used, their sum, total rows left out, rows that may be totals, and rows read but not used.
 const boxLine = (rows, A, left, unused, maybe) => { const v = sum(rows, r => r[A]); return `${plural(rows.length, 'row')} used, ${(hasCents(v) ? cents : money)(v)}${left ? `; ${plural(left, 'total row')} left out` : ''}${maybe ? `; ${maybe} row${maybe > 1 ? 's' : ''} may be ${maybe > 1 ? 'totals' : 'a total'}, see the notes` : ''}${unused ? `; ${unused} not used, see the notes` : ''}`; };
-// One line for the headline when a counted row may be a total. A row counted twice raises its box: funding raises the funds, so
-// the run-out date it gives is too late; actual cost or forecast raise the spend, so the date is too early. A negative row turns it round.
-const MAYBE = {funding: ['funding', 'the funding is', 'earlier', 'later'], actuals: ['actual cost', 'the cost is', 'later', 'earlier'], forecast: ['forecast', 'the forecast is', 'later', 'earlier']};
+// One line for the headline when a counted row may be a total. It names the rows and states no direction: taking a row out can move
+// the run-out either way or not at all (a flagged last actual month moves the last actual month back), so a stated direction would
+// often be wrong. The forecast sentence shows under every basis, since the run-out table and the commentary give the forecast's run-out.
+const MAYBE = {funding: 'funding', actuals: 'actual cost', forecast: 'forecast'};
 function checkLine(maybe) {
-  const parts = Object.entries(maybe).filter(([, m]) => m.length).map(([k, m]) => {
-    const [box, what, up, down] = MAYBE[k], many = m.length > 1, hi = sum(m, x => x.v) >= 0;
-    return `${box} row${many ? 's' : ''} ${joinAnd(m.map(x => x.row))} may be ${many ? 'totals and were' : 'a total and was'} counted. If ${many ? 'they are' : 'it is'}, ${what} ${hi ? 'overstated' : 'understated'} and the funds run out ${hi ? up : down} than shown.`;
-  });
-  return parts.length ? `Check before you rely on this result: ${parts.map((t, i) => i ? t[0].toUpperCase() + t.slice(1) : t).join(' ')}` : '';
+  const parts = Object.entries(maybe).filter(([, m]) => m.length).map(([k, m]) =>
+    `${MAYBE[k]} row${m.length > 1 ? 's' : ''} ${joinAnd(m.map(x => x.row))} may be ${m.length > 1 ? 'totals and were' : 'a total and was'} counted.`);
+  return parts.length ? `Check before you rely on this result: ${parts.map((t, i) => i ? t[0].toUpperCase() + t.slice(1) : t).join(' ')} A total that is counted adds its amount twice, so the result shown may be wrong.` : '';
 }
 
 // Read all four boxes and check them against each other. Returns {d, errors, warnings, ignored}.
@@ -1161,7 +1160,7 @@ function paint() {
   const v = view = compute();
   paintMsgs(v);
   if (v.rd.errors.length) return errorPanel(v.rd.errors);
-  if (v.rd.check) say(v.rd.check); // announced once per build, with the result
+  if (v.rd.check) say(v.rd.check); // announced on every repaint: each build and each change of basis or what-if
   const r = v.r, n = r.now, f = r.facts, ns = C.noticeState(r), pc = +(r.P * 100).toFixed(2), k = C.noticeCalc(r), st = v.st, M$ = C.fmt(r), q = C.shownAs(r), T = C.tiles(r);
   const check = v.rd.check; v.draft = C.draftNotice(r, v.note, check); v.cmt = C.commentary(r, v.w, v.note, check);
   const ref = !r.complete ? `For reference only: the forecast ends at ${C.monthLabel(r.fcEnd)}, before the period of performance ends, so there is no complete projected total.`
@@ -1178,7 +1177,7 @@ function paint() {
     <div class="slab">
       <div class="who">${esc(who)} · ${esc(f.contract || 'Contract')} · ${f.funding === 'incremental' ? 'incrementally funded' : 'fully funded'}</div>
       <h1>${esc(C.headline(r))}</h1>
-      ${check ? `<p class="chk"><a href="#msgs" data-act="notes" tabindex="0"><span class="dn" aria-hidden="true">!</span> ${esc(check)} See the notes.</a></p>` : ''}
+      ${check ? `<p class="chk"><a href="#msgs" data-act="notes" tabindex="0"><span class="dn" aria-hidden="true">!</span> ${esc(check)}<span class="to"> See the notes.</span></a></p>` : ''}
       <p class="lead">${esc(lead)}</p>
       <div class="tone">${ns.met || ns.blocked ? '<span class="dn" aria-hidden="true">!</span>' : '<span class="up" aria-hidden="true">✓</span>'}${esc(ns.text)}</div>
       <div class="kpis">
