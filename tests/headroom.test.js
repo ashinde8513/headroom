@@ -1292,3 +1292,56 @@ test('R9 1: totals the naming scan missed are counted and named: over rollups, a
   o = F('date,amount,fee,notes\n01/15/2027,10000.05,700.00,\n02/15/2027,20000.15,1400.01,\n03/15/2027,30000.45,2100.03,\n03/31/2027,60000.65,4200.05,Total\n');
   assert.equal(at(o, 5), `Row 5 equals the sum of all the rows above it, $60,000.65, but its fee is $4,200.05 and theirs add up to $4,200.04. ${N}`);
 });
+
+// ---------- fix round 10: the warning under the headline, and tests the scan needs ----------
+test('R10 1: a row that may be a total is flagged under the headline, in the box line, the commentary and the draft, with the date moving the right way', () => {
+  // Run-out under each basis with the flagged row and without it. Funding counted twice raises the funds, so the date it gives is
+  // later than the real one; actual cost or forecast counted twice raise the spend, so the date is earlier.
+  const runs = rd => C.BASES.map(b => { const r = C.analyze(rd.d, {basis: b}); return r.basis === b ? r.bases[b].runOut ?? Infinity : null; });
+  const cases = [
+    ['funding', 'date,line,amount,fee,notes\n10/01/2026,0001,600000,42000,\n01/04/2027,0002,400000,28000,\n01/04/2027,,1000000,70000,Total\n', 4, 'Check before you rely on this result: funding row 4 may be a total and was counted. If it is, the funding is overstated and the funds run out earlier than shown.', 1],
+    ['actuals', 'month,line,cost,fee\n01/2027,0001,90000,6300\n01/2027,0002,40000,2800\n02/2027,0001,95000,6650\n02/2027,0002,42000,2940\n03/2027,0001,99000,6930\n03/2027,0002,44000,3080\n03/2027,,143000,10010\n', 8, 'Check before you rely on this result: actual cost row 8 may be a total and was counted. If it is, the cost is overstated and the funds run out later than shown.', -1],
+    ['forecast', 'month,cost,fee\n04/2027,150000,10500\n05/2027,150000,10500\n06/2027,150000,10500\n07/2027,450000,31500\n', 5, 'Check before you rely on this result: forecast row 5 may be a total and was counted. If it is, the forecast is overstated and the funds run out later than shown.', -1]];
+  for (const [k, t, row, line, way] of cases) {
+    const rd = r3ok({[k]: t}), clean = r3ok({[k]: t.split('\n').filter((l, i) => i !== row - 1).join('\n')}), r = C.analyze(rd.d, {basis: 'forecast'});
+    assert.equal(rd.check, line, k); assert.equal(clean.check, '', k);
+    assert.match(rd.checks[k], /; 1 row may be a total, see the notes$/, k);
+    const a = runs(rd), b = runs(clean);
+    // way 1: the date with the row is the same or later than without it, and later under at least one basis; way -1: the reverse.
+    assert.ok(a.every((x, i) => x == null || Math.sign(x - b[i]) !== -way) && a.some((x, i) => x != null && Math.sign(x - b[i]) === way), `${k}: ${a} against ${b}`);
+    assert.equal(C.commentary(r, null, '', rd.check)[0], line, k);
+    assert.ok(C.draftNotice(r, '', rd.check).startsWith(`[${line}]\n\n[Date]`), k);
+  }
+  // Two boxes, two rows in one: one line, a sentence per box. Nothing on the sample.
+  const two = r3ok({funding: cases[0][1].replace('Total\n', 'Total\n01/05/2027,,1000000,70000,Total\n'), actuals: cases[1][1]});
+  assert.match(two.check, /^Check before you rely on this result: funding rows 4 and 5 may be totals and were counted\. If they are, the funding is overstated and the funds run out earlier than shown\. Actual cost row 8 /);
+  assert.equal(C.readAll(C.SAMPLES).check, '');
+  // The page puts the line under the headline as a link to the notes, announces it once, and the notes take focus.
+  assert.match(html, /<h1>\$\{esc\(C\.headline\(r\)\)\}<\/h1>\n\s+\$\{check \? `<p class="chk"><a href="#msgs" data-act="notes" tabindex="0">/);
+  assert.match(html, /if \(v\.rd\.check\) say\(v\.rd\.check\);/);
+  assert.match(html, /<div id="msgs" aria-live="polite" tabindex="-1">/);
+  assert.match(html, /act === 'notes'\) \{ e\.preventDefault\(\);.*\$\('#msgs'\)\.focus\(/);
+});
+
+test('R10 2: the scan reads upward, a named row ends the run, and a weak label ties only to the cent over two rows or more', () => {
+  const F = t => C.readTable('funding', t);
+  // r10-02: two Notes totals, each above its group: 500 = 200 + 300 and 700 = 400 + 300 thousand. Only the upward pass names them.
+  let o = F('date,amount,notes\n01/10/2027,500000,FY27\n01/10/2027,200000,\n02/10/2027,300000,\n03/10/2027,700000,FY28\n03/10/2027,400000,\n04/10/2027,300000,\n');
+  assert.deepEqual([tot(o, 'amount'), o.warnings.map(w => w.row)], [2400000, [2, 5]]);
+  // A named row ends the run above the next one: 35 = 10 + 25, then 72 = 30 + 42 thousand, each in a month of its own.
+  o = act('month,cost,notes\n01/2027,10000,\n02/2027,25000,\n03/2027,35000,Total\n04/2027,30000,\n05/2027,42000,\n06/2027,72000,Total\n');
+  assert.deepEqual(o.warnings.map(w => w.row), [4, 7]);
+  assert.match(o.warnings[1].msg, /^Row 7 equals the sum of the rows from row 5 to row 6, \$72,000\./);
+  // A weak label within 40 cents of its group is not a tie: counted with no note. 10,000.00 + 20,000.40 + 30,000.00 = 60,000.40.
+  o = act('month,element,cost\n01/2027,Labor,10000.00\n01/2027,Material,20000.40\n01/2027,Summary,30000.00\n');
+  assert.deepEqual([tot(o), o.warnings], [60000.4, []]);
+  // A weak label equal to one row is an ordinary row: 10,000 + 10,000.
+  o = act('month,element,cost\n01/2027,Labor,10000\n01/2027,Summary,10000\n');
+  assert.deepEqual([tot(o), o.summary], [20000, '2 rows used, $20,000']);
+});
+
+test('R10 3: a total word over a line-id rollup is named with a true note (r10-01)', () => {
+  const o = C.readTable('funding', 'date,line,description,amount\n01/15/2027,0001,CLIN 0001,500000\n01/15/2027,0001AA,SLIN AA,200000\n01/15/2027,0001AB,SLIN AB,300000\n02/10/2027,0002,CLIN 0002,400000\n03/01/2027,,Total funded,900000\n');
+  assert.deepEqual([tot(o, 'amount'), o.summary, o.warnings.map(w => w.msg)], [1800000, '4 rows used, $1,800,000; 1 total row left out; 1 row may be a total, see the notes',
+    ['Line 0001 equals the sum of lines 0001AA and 0001AB under it, $500,000, so its rows were left out.', 'Row 6 (“Total funded”) equals the sum of all the rows above it, $900,000. It was counted. If it is a total, remove it and build again.']]);
+});

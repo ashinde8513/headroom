@@ -69,6 +69,8 @@ button,input,textarea{font:inherit;color:inherit}
 .kpi b{display:block;font-size:26px;font-weight:800;line-height:1.2;white-space:nowrap;font-variant-numeric:tabular-nums}
 .kpi i{display:block;font-style:normal;font-size:13px;overflow-wrap:anywhere}
 .dn{color:#8f1d1a}.up{color:#14562f}
+.chk{font-size:15px;font-weight:700;background:rgba(255,255,255,.55);border-left:4px solid #8f1d1a;border-radius:10px;padding:8px 12px;overflow-wrap:anywhere}
+.chk a{color:inherit}.slab a:focus-visible{outline-color:var(--slabink)}
 .pane{border:1px solid var(--rule);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
 .sub{font-size:13px;color:var(--slate)}
 .fig{position:relative;outline:none}
@@ -163,7 +165,7 @@ textarea{display:block;width:100%;min-height:180px;font:13px/1.5 ui-monospace,SF
     <div class="box" data-k="forecast"><label for="t-forecast">Monthly forecast (optional)</label><p class="sub">month and cost, with optional fee and line, for months after the last actual. Leave it empty to use a trailing average.</p><textarea id="t-forecast" spellcheck="false" autocomplete="off" placeholder="month,line,cost,fee&#10;12/2026,0001,390000,27300"></textarea><button class="btn" type="button" data-act="file" data-k="forecast">Choose a CSV file</button><p class="sub chk" id="chk-forecast" aria-live="polite"></p></div>
   </div>
   <input class="vh" type="file" id="file" accept=".csv,.tsv,.txt,text/csv,text/plain" tabindex="-1" aria-hidden="true">
-  <div id="msgs" aria-live="polite"></div>
+  <div id="msgs" aria-live="polite" tabindex="-1"></div>
   <div class="tools">
     <button class="btn primary" type="button" data-act="build">Build the analysis</button>
     <button class="btn" type="button" data-act="sample">Load the sample</button>
@@ -379,7 +381,7 @@ const MONEY_FACTS = ['estimated_cost', 'fee', 'total_value'];
 const RANGE = 'the clause prescriptions at FAR 52.232-20 and 52.232-22 allow';
 
 function readTable(kind, text) {
-  const sc = SCHEMA[kind], T = sc.title, A = sc.amt, out = {kind, rows: [], errors: [], warnings: [], ignored: [], has: {}};
+  const sc = SCHEMA[kind], T = sc.title, A = sc.amt, out = {kind, rows: [], errors: [], warnings: [], ignored: [], has: {}, maybe: []};
   const fail = (msg, fix) => { out.errors.push({table: T, msg, fix}); return out; };
   if (isWorkbook(text)) return fail(WORKBOOK.msg, WORKBOOK.fix);
   const t = parseTable(text);
@@ -531,17 +533,21 @@ function readTable(kind, text) {
       if (!live(x)) continue;
       if (named.has(x)) { pw = add(pw, x); continue; }
       const m = word === 'above' && x.month != null, mon = `the other ${monthLabel(x.month)} rows`;
-      const g = ord(x) && x[A] && [[`all the rows ${word} it`, p0], [`the rows from row ${Math.min(from, last)} to row ${Math.max(from, last)}`, pb], [`all the rows ${word} it${also}`, pw],
+      const g = (ord(x) || st.get(x) === 'kept') && x[A] && [[`all the rows ${word} it`, p0], [`the rows from row ${Math.min(from, last)} to row ${Math.max(from, last)}`, pb], [`all the rows ${word} it${also}`, pw],
         ...(m ? [[mon, add(mo.get(x.month), x, -1)], ['all the other rows', add(box, x, -1)], [mon + also, add(mw.get(x.month), x, -1)], ['all the other rows' + also, add(bw, x, -1)]] : [])].find(([, c]) => cent(x, c));
       pw = add(pw, x);
       if (g) { named.set(x, g); pb = [0, 0, 0]; from = null; box = add(box, x, -1); if (x.month != null) mo.set(x.month, add(mo.get(x.month), x, -1)); continue; }
       p0 = add(p0, x); pb = add(pb, x); from ??= x.row; last = x.row;
     } };
   pass(all, 'above'); pass([...all].reverse(), 'below');
-  for (const [x, [g, c]] of [...named].sort(([a], [b]) => a.row - b.row)) { still.push(`row ${x.row}`);
+  for (const [x, [g, c]] of [...named].sort(([a], [b]) => a.row - b.row)) {
+    // A total-word row counted as ordinary and then named here trades its first note for this one.
+    if (x.tier) out.warnings = out.warnings.filter(w => w.row !== x.row || !/ ordinary row\.$/.test(w.msg)); else still.push(`row ${x.row}`);
     const fee = out.has.fee && !x.fb && Math.abs(x.fee - c[1]) >= 0.005 ? `, but its fee is ${fm(x.fee)} and theirs add up to ${fm(c[1])}` : out.has.fee ? ` with fee ${fm(c[1])}` : '';
-    out.warnings.push({table: T, row: x.row, msg: `Row ${x.row}${x.tx ? ` (“${x.tx}”)` : ''} equals the sum of ${g}, ${fm(c[0])}${fee}. It was counted. If it is a total, remove it, or label it Total in the line or a description column and build again.`}); }
+    out.warnings.push({table: T, row: x.row, msg: `Row ${x.row}${x.tx ? ` (“${x.tx}”)` : ''} equals the sum of ${g}, ${fm(c[0])}${fee}. It was counted. If it is a total, remove it${x.tier ? '' : ', or label it Total in the line or a description column'} and build again.`}); }
   out.rows = out.rows.filter(r => !gone.has(nid(r.ln)));
+  // Rows counted with a note that they may be totals: named here, or a total-word row that tied to nothing.
+  out.maybe = all.filter(x => (named.has(x) || st.get(x) === 'kept') && !gone.has(nid(x.ln))).map(({row, month, [A]: v}) => ({row, month, v}));
   // A refusal names every other row that may be a total and is still counted, so removing all of them reaches the right figure.
   for (const {x, at, head: h, why} of refuse) {
     const also = still.length ? ` Rows that may also be totals and are still counted: ${joinAnd(still)}.` : '', and = still.length ? ', and any row named above that is also a total' : '';
@@ -562,7 +568,7 @@ function readTable(kind, text) {
   if (!out.errors.length && !out.rows.length && kind !== 'forecast') return fail('No usable rows were found.', 'Add at least one row under the header.');
   // One line to check the read at a glance, with the same figures as the notes.
   out.left = left;
-  if (!out.errors.length && out.rows.length) out.summary = boxLine(out.rows, A, left);
+  if (!out.errors.length && out.rows.length) out.summary = boxLine(out.rows, A, left, 0, out.maybe.length);
   return out;
 }
 
@@ -610,8 +616,18 @@ function readFacts(text) {
   return out;
 }
 
-// The check line under a box: rows used, their sum, total rows left out, and rows read but not used.
-const boxLine = (rows, A, left, unused) => { const v = sum(rows, r => r[A]); return `${plural(rows.length, 'row')} used, ${(hasCents(v) ? cents : money)(v)}${left ? `; ${plural(left, 'total row')} left out` : ''}${unused ? `; ${unused} not used, see the notes` : ''}`; };
+// The check line under a box: rows used, their sum, total rows left out, rows that may be totals, and rows read but not used.
+const boxLine = (rows, A, left, unused, maybe) => { const v = sum(rows, r => r[A]); return `${plural(rows.length, 'row')} used, ${(hasCents(v) ? cents : money)(v)}${left ? `; ${plural(left, 'total row')} left out` : ''}${maybe ? `; ${maybe} row${maybe > 1 ? 's' : ''} may be ${maybe > 1 ? 'totals' : 'a total'}, see the notes` : ''}${unused ? `; ${unused} not used, see the notes` : ''}`; };
+// One line for the headline when a counted row may be a total. A row counted twice raises its box: funding raises the funds, so
+// the run-out date it gives is too late; actual cost or forecast raise the spend, so the date is too early. A negative row turns it round.
+const MAYBE = {funding: ['funding', 'the funding is', 'earlier', 'later'], actuals: ['actual cost', 'the cost is', 'later', 'earlier'], forecast: ['forecast', 'the forecast is', 'later', 'earlier']};
+function checkLine(maybe) {
+  const parts = Object.entries(maybe).filter(([, m]) => m.length).map(([k, m]) => {
+    const [box, what, up, down] = MAYBE[k], many = m.length > 1, hi = sum(m, x => x.v) >= 0;
+    return `${box} row${many ? 's' : ''} ${joinAnd(m.map(x => x.row))} may be ${many ? 'totals and were' : 'a total and was'} counted. If ${many ? 'they are' : 'it is'}, ${what} ${hi ? 'overstated' : 'understated'} and the funds run out ${hi ? up : down} than shown.`;
+  });
+  return parts.length ? `Check before you rely on this result: ${parts.map((t, i) => i ? t[0].toUpperCase() + t.slice(1) : t).join(' ')}` : '';
+}
 
 // Read all four boxes and check them against each other. Returns {d, errors, warnings, ignored}.
 function readAll(texts) {
@@ -628,7 +644,10 @@ function readAll(texts) {
   if (late.length) w('Forecast', `${late.length} forecast row${late.length > 1 ? 's' : ''} fall after the end of the period of performance (${dateLabel(f.pop_end.day)}) and were left out.`);
   forecast = forecast.filter(r => r.month > last && r.month <= f.pop_end.month);
   // The forecast line states the rows and dollars the engine uses; the rows it drops are counted in the notes above.
-  if (tabs.forecast.summary) out.checks.forecast = forecast.length || early.length + late.length ? boxLine(forecast, 'cost', tabs.forecast.left, early.length + late.length) : '';
+  // Only forecast rows the projection uses can move a date.
+  const fcm = tabs.forecast.maybe.filter(x => x.month > last && x.month <= f.pop_end.month);
+  if (tabs.forecast.summary) out.checks.forecast = forecast.length || early.length + late.length ? boxLine(forecast, 'cost', tabs.forecast.left, early.length + late.length, fcm.length) : '';
+  out.check = checkLine({funding: tabs.funding.maybe, actuals: tabs.actuals.maybe, forecast: fcm});
   if (forecast.length) {
     const have = new Set(forecast.map(r => r.month)), fs = Math.min(...have), fe = Math.max(...have), range = (a, b) => Array.from({length: Math.max(0, b - a + 1)}, (_, k) => a + k);
     const before = range(last + 1, fs - 1), gaps = range(fs + 1, fe - 1).filter(i => !have.has(i));
@@ -861,7 +880,7 @@ function noticeState(r) {
   return {met: false, text: f < c ? `Notice test met again at ${monthLabel(c)}; first met ${monthLabel(f)}` : `Notice test first met at ${monthLabel(c)}`};
 }
 
-function commentary(r, w, note) {
+function commentary(r, w, note, check) {
   const n = r.now, out = [], name = r.facts.contract ? `${r.facts.contract}: as` : 'As', k = noticeCalc(r), s = shown(r), money = fmt(r), q = shownAs(r);
   out.push(`${name} of ${dateLabel(monthEnd(r.last))}, ${money(s.spend)} of the ${money(s.funded)} funded has been spent (${pct(n.funded ? n.spend / n.funded : null)}), ${money(s.cost)} in cost and ${money(s.fee)} in fee. ${money(s.remaining)} remains.`);
   const say = b => { const B = r.bases[b]; return B.runOut == null ? `funds last past ${monthLabel(r.end)}` : B.runOut === r.last ? 'funds have already run out' : `funds run out in ${monthLabel(B.runOut)}`; };
@@ -882,7 +901,7 @@ function commentary(r, w, note) {
   }
   if (r.noticeD != null) out.push(`Paragraph (d) notice of further funds needed for the period through ${dateLabel(r.facts.funded_through.day)} falls on ${dateLabel(r.noticeD)}, sixty days before.`);
   if (w) out.push(whatIfText(r, w));
-  return note ? [note, ...out] : out;
+  return [check, note, ...out].filter(Boolean);
 }
 
 function whatIfText(r, w) {
@@ -896,9 +915,9 @@ function whatIfText(r, w) {
 }
 
 // The draft states the numbers. Everything that needs a person's judgment is a bracketed blank.
-function draftNotice(r, note) {
+function draftNotice(r, note, check) {
   const n = r.now, f = r.facts, pc = +(r.P * 100).toFixed(2), who = f.contract ? ` (${f.contract})` : '', k = noticeCalc(r);
-  const head = `${note ? `${note}\n\n` : ''}[Date]\n\nTo: [Contracting Officer name], Contracting Officer\nSubject: Notice under ${clause(r)}, contract [contract number]${who}\n\n`;
+  const head = `${check ? `[${check}]\n\n` : ''}${note ? `${note}\n\n` : ''}[Date]\n\nTo: [Contracting Officer name], Contracting Officer\nSubject: Notice under ${clause(r)}, contract [contract number]${who}\n\n`;
   const gap = r.missing.length, them = gap > 1 ? 'those months' : 'that month';
   const nums = gap ? `as of ${dateLabel(monthEnd(r.last))}, the notice test cannot be run: the forecast has no figure for ${monthList(r.missing)}, which the next ${r.N} days, ${dateLabel(r.winStart)} through ${dateLabel(r.winEnd)}, need. No test amount is stated here. The test cannot be run until the forecast covers ${them}.`
     : `as of ${dateLabel(monthEnd(r.last))}, costs incurred under the contract total ${k.cost}. Costs expected in the next ${r.N} days, ${dateLabel(r.winStart)} through ${dateLabel(r.winEnd)}, are estimated at ${k.window}. Together they come to ${k.test}, which is ${pct(n.base ? n.test / n.base : null)} of ${k.against}; ${pc} percent of that is ${k.line}.`;
@@ -1142,8 +1161,9 @@ function paint() {
   const v = view = compute();
   paintMsgs(v);
   if (v.rd.errors.length) return errorPanel(v.rd.errors);
+  if (v.rd.check) say(v.rd.check); // announced once per build, with the result
   const r = v.r, n = r.now, f = r.facts, ns = C.noticeState(r), pc = +(r.P * 100).toFixed(2), k = C.noticeCalc(r), st = v.st, M$ = C.fmt(r), q = C.shownAs(r), T = C.tiles(r);
-  v.draft = C.draftNotice(r, v.note); v.cmt = C.commentary(r, v.w, v.note);
+  const check = v.rd.check; v.draft = C.draftNotice(r, v.note, check); v.cmt = C.commentary(r, v.w, v.note, check);
   const ref = !r.complete ? `For reference only: the forecast ends at ${C.monthLabel(r.fcEnd)}, before the period of performance ends, so there is no complete projected total.`
     : `For reference only: projected cost through ${C.dateLabel(f.pop_end.day)} under ${C.BASIS[r.basis] || 'actuals only'} is ${M$(q(r.eac))}${r.lof ? `, ${M$(Math.abs(q(q(r.eac) - q(n.allot))))} ${q(r.eac) >= q(n.allot) ? 'more' : 'less'} than is allotted for cost now` : ''}.`;
   const tile = (label, val, sub) => `<div class="kpi"><span>${esc(label)}</span><b>${val}</b>${sub ? `<i>${esc(sub)}</i>` : ''}</div>`;
@@ -1158,6 +1178,7 @@ function paint() {
     <div class="slab">
       <div class="who">${esc(who)} · ${esc(f.contract || 'Contract')} · ${f.funding === 'incremental' ? 'incrementally funded' : 'fully funded'}</div>
       <h1>${esc(C.headline(r))}</h1>
+      ${check ? `<p class="chk"><a href="#msgs" data-act="notes" tabindex="0"><span class="dn" aria-hidden="true">!</span> ${esc(check)} See the notes.</a></p>` : ''}
       <p class="lead">${esc(lead)}</p>
       <div class="tone">${ns.met || ns.blocked ? '<span class="dn" aria-hidden="true">!</span>' : '<span class="up" aria-hidden="true">✓</span>'}${esc(ns.text)}</div>
       <div class="kpis">
@@ -1203,7 +1224,7 @@ function paint() {
     </div>
   </div></section>
   <section class="band tight"><div class="wrap two">
-    <div><h2>Commentary</h2><div class="cmt">${v.cmt.map((p, i) => `<p${v.note && !i ? ' class="sub"' : ''}>${esc(p)}</p>`).join('')}</div><div class="tools"><button class="btn" type="button" data-act="copycmt">Copy commentary</button></div></div>
+    <div><h2>Commentary</h2><div class="cmt">${v.cmt.map(p => `<p${p === v.note ? ' class="sub"' : ''}>${esc(p)}</p>`).join('')}</div><div class="tools"><button class="btn" type="button" data-act="copycmt">Copy commentary</button></div></div>
     <div><h2>Draft notice</h2><p class="sub" style="margin-bottom:8px">Numbers are filled in. Bracketed parts are for a person to write. Whether to send a notice, and what it says, is a judgment this page does not make; the contract's clauses govern.</p>
       <div class="draft" id="draft">${C.draftHTML(v.draft)}</div>
       <p class="sub" style="margin-top:8px">${esc(ref)}</p>
@@ -1271,6 +1292,7 @@ document.addEventListener('click', async e => {
   try {
     if (act === 'go') { $('#data').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); $('#t-facts').focus({preventScroll: true}); }
     else if (act === 'build') load(boxes());
+    else if (act === 'notes') { e.preventDefault(); $('#msgs').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); $('#msgs').focus({preventScroll: true}); }
     else if (act === 'file') { fileFor = b.dataset.k; $('#file').click(); }
     else if (act === 'sample') load({...C.SAMPLES}, true);
     else if (act === 'template') { S.wd = S.wa = ''; load({...C.TEMPLATES}); }
