@@ -737,7 +737,9 @@ const R3 = {facts: 'field,value\ncontract,Heron-7\nestimated_cost,5000000\nfee,3
   forecast: 'month,cost,fee\n04/2027,150000,10500\n05/2027,150000,10500\n06/2027,150000,10500\n'};
 const r3 = t => C.readAll({...R3, ...t});
 const r3ok = t => { const rd = r3(t); assert.deepEqual(rd.errors, [], JSON.stringify(t)); return rd; };
-const msgs = rd => rd.warnings.map(w => w.msg).filter(m => !m.startsWith('The forecast ends'));
+// The how-to-keep sentence after a left-out note is checked once, in R7 3; the older tests compare the note before it.
+const KEEP = / If it is not a total, [^.]* and build again\.$/;
+const msgs = rd => rd.warnings.map(w => w.msg.replace(KEEP, '')).filter(m => !m.startsWith('The forecast ends'));
 const funded = rd => sum3(rd.d.funding, 'amount'), costs = rd => sum3(rd.d.actuals, 'cost');
 const sum3 = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
 
@@ -1123,7 +1125,7 @@ test('R6 3: a strong word in a column the page does not read marks nothing; a bo
   assert.equal(tot(C.readTable('funding', 'date,line,amount,applies_to\n10/01/2026,0001,600000,0001\n01/04/2027,0001,400000,All\n'), 'amount'), 1000000);
   // Line "All" on every row: there is nothing for a total to be a total of. 500,000 + 500,000 = 1,000,000, with one note.
   const o = C.readTable('funding', 'date,line,amount\n10/01/2026,All,500000\n01/04/2027,All,500000\n');
-  assert.deepEqual([o.errors, tot(o, 'amount'), o.warnings.map(w => w.msg)], [[], 1000000, ['Every row carries a total marker (“All” on row 2 and the rest), so none was read as a total; all were counted.']]);
+  assert.deepEqual([o.errors, tot(o, 'amount'), o.warnings.map(w => w.msg)], [[], 1000000, ['Every row carries a total marker (“All” on row 2 and the rest), and none equals a sum of the others, so all were counted.']]);
 });
 
 test('R6 4: the forecast line states the rows and dollars the engine uses', () => {
@@ -1154,4 +1156,47 @@ test('R6 6: the box line goes stale on typing, and a refused file drop keeps the
 test('R6 2: whole-thousand rows and a total each rounded to thousands still tie (the rounding rule was kept)', () => {
   // 12,000 + 17,000 = 29,000 shown; the true sum rounds to 30,000. Two rows allow 2 x 500 = 1,000: Total left out, 29,000.
   assert.equal(tot(act('month,element,cost\n01/2027,Labor,12000\n01/2027,Material,17000\n01/2027,Total,30000\n')), 29000);
+});
+
+// ---------- fix round 7 ----------
+const MONTHLY = h => `month,${h},cost\n01/2027,Labor,60000\n01/2027,Material,30000\n01/2027,Total,90000\n02/2027,Labor,62000\n02/2027,Material,31000\n02/2027,Total,93000\n`;
+
+test('R7 1: a total word in any text column marks a total row; outside the label columns it never refuses', () => {
+  // 60,000 + 30,000 = 90,000 and 62,000 + 31,000 = 93,000: both Total rows left out, 183,000, whatever the column is called.
+  for (const h of ['CLIN description', 'Labor category', 'Cost type', 'Element of cost', 'Notes', 'Comments', 'Expense type', 'Account name', 'Resource', 'Remarks', 'Funding source', 'WBS description', 'Line item description', 'Cost element']) {
+    const o = act(MONTHLY(h));
+    assert.deepEqual([o.errors, tot(o), o.summary], [[], 183000, '4 rows used, $183,000; 2 total rows left out'], h);
+  }
+  // In a Notes column a January Total of 95,000 ties to nothing and is counted with no refusal; February's still ties:
+  // 60,000 + 30,000 + 95,000 + 62,000 + 31,000 = 278,000.
+  const n = act(MONTHLY('Notes').replace('90000', '95000'));
+  assert.deepEqual([n.errors, tot(n)], [[], 278000]);
+  // A status column of All, Remaining or ETC marks nothing: 600,000 + 400,000 + 300,000 = 1,300,000, no note.
+  const f = C.readTable('funding', 'date,amount,status\n10/01/2026,600000,All\n01/04/2027,400000,Remaining\n03/01/2027,300000,ETC\n');
+  assert.deepEqual([tot(f, 'amount'), f.warnings], [1300000, []]);
+});
+
+test('R7 2: a box where every row is marked', () => {
+  // Total labor 60,000 and Total material 30,000 are counted; Total 90,000 is their sum and left out: 90,000.
+  const o = act('month,element,cost\n01/2027,Total labor,60000\n01/2027,Total material,30000\n01/2027,Total,90000\n');
+  assert.deepEqual([o.errors, tot(o)], [[], 90000]);
+  // Every date or month blank: refused, naming each row, so analyze never runs on rows with no month.
+  for (const [k, t] of [['funding', 'date,line,amount,fee\n,0001,2800000,196000\n,0002,1500000,105000\n'], ['actuals', 'month,line,cost,fee\n,0001,210000,14700\n,0002,100000,7000\n'],
+    ['forecast', 'month,line,cost,fee\n,0001,390000,27300\n,0002,200000,14000\n'], ['funding', 'date,line,amount\n,All,600000\n,All,400000\n'], ['actuals', 'month,line,cost\n01/2027,0001,90000\n,Total labor,5000\n']]) {
+    const rd = r3({[k]: t});
+    assert.ok(rd.errors.length && rd.errors.every(e => /no (date|month)/.test(e.msg)), `${k}: ${JSON.stringify(rd.errors.map(e => e.msg))}`);
+  }
+  assert.equal(r3({funding: 'date,line,amount\n,All,600000\n,All,400000\n'}).errors[0].msg, '“All” on row 2 has no date and was not left out as a total, so it cannot be placed in a month.');
+});
+
+test('R7 3: a row left out as a total says how to keep it', () => {
+  const note = t => C.readTable('actuals', t).warnings.map(w => w.msg).find(m => m.includes('left out'));
+  // Summary report 30,000 = 10,000 + 20,000 by chance; Total station survey within 2 x 500 of 29,000.
+  assert.equal(note('month,element,cost\n01/2027,Labor,10000\n01/2027,Material,20000\n01/2027,Summary report,30000\n'),
+    '“Summary report” on row 4 equals the sum of the other rows, $30,000, so it was left out. If it is not a total, take “Summary” out of its label and build again.');
+  assert.equal(note('month,element,cost\n01/2027,Labor,12000\n01/2027,Material,17000\n01/2027,Total station survey,30000\n'),
+    '“Total station survey” on row 4 is within $1,000 of the sum of the other rows, $29,000, so it was left out. If it is not a total, take “Total” out of its label and build again.');
+  assert.match(note(MONTHLY('Notes')), /If it is not a total, clear “Total” from its Notes cell and build again\.$/);
+  assert.match(C.readTable('funding', 'date,line,amount\n10/01/2026,0001,500000\n01/04/2027,All,500000\n').warnings[0].msg, /If it is not a total, replace “All” with the row's own line and build again\.$/);
+  assert.match(C.readTable('funding', 'date,line,amount\n10/01/2026,0001,600000\n01/04/2027,0002,400000\n,0003,1000000\n').warnings[0].msg, /If it is not a total, enter its date and build again\.$/);
 });

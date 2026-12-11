@@ -1,17 +1,17 @@
 # PROJECT STATE — headroom
 
-Last updated: 2026-12-08
+Last updated: 2026-12-11
 
 ## Current status
 - Headroom is one self-contained page, `index.html`, with no build step, no dependency and no network request. It turns contract facts, funding actions, monthly actual cost and an optional forecast into funding and burn figures for a cost-type contract.
 - Outputs: a chart of funded value against cumulative spend with the projection; funds remaining and percent expended; run-out under the forecast and the trailing 3-month and 6-month averages; the 75 percent notice test under FAR 52.232-22 or 52.232-20 with the arithmetic and the first month-end met; a what-if for one planned funding action; a per-line table; a draft notice with judgments left blank; commentary; a monthly table with copy and CSV export; SVG and print.
 - The page says plainly that it is arithmetic, not contract or legal advice, and that the contract's clauses govern.
-- `tests/headroom.test.js` holds 76 tests, and `.github/workflows/test.yml` runs them on every push and pull request.
+- `tests/headroom.test.js` holds 79 tests, and `.github/workflows/test.yml` runs them on every push and pull request.
 - The sample is invented: the Dunlin-2 ground segment contract with lines 0001 and 0002.
 - No remote. Not published.
 
-## Validation (2026-12-08)
-- `node --test` from the repository root: 76 tests, 76 pass, 0 fail, on Node 22. Expected values are worked out by hand; the working is in the test comments.
+## Validation (2026-12-11)
+- `node --test` from the repository root: 79 tests, 79 pass, 0 fail, on Node 22. Expected values are worked out by hand; the working is in the test comments.
 - Clause text read at acquisition.gov in this session: 52.232-22 paragraphs (b), (c) and (d) and its date line, 52.232-20 paragraphs (a) and (b) and its date line, and 32.706-2 (a) and (b). The 30-to-90-day and 75-to-85-percent variation, and the "Task Order" substitution for "Schedule", are in the prescription text at the head of 52.232-20 and 52.232-22 (re-read in fix round 1), not in 32.706-2; the first build cited 32.706-2 for them, and that is corrected.
 - Headless Chrome (system Google Chrome) opening `index.html` from `file://`: the sample renders with its chart; no console message or exception; no page-level horizontal scroll at 1280 and 375 pixels; light and dark schemes both checked by eye from screenshots.
 - Also in headless Chrome: a day-first funding date shows the error panel with table, row, column and fix; a bad what-if amount is refused the same way; switching to the trailing 6-month average updates the headline; the page renders inside two sandboxed frames (scripts only) at 700 and 300 pixels with nothing logged.
@@ -28,9 +28,13 @@ Last updated: 2026-12-08
 - Headless Chrome over the DevTools protocol, `file://`: typing in the actuals box replaces its check line with "Changed since the last build"; Build restores it; a dropped `plan.xlsx` shows "plan.xlsx was not read: workbooks cannot be read directly." and leaves all three check lines as they were. No console message.
 - Headless Chrome from `file://` at 1280 and 375 pixels, light and dark: a forecast with a missing month shows "Cannot be run" in the notice tile and the calculation block, with no test figure. No console message, no NaN or undefined, no horizontal scroll.
 
+- Fix round 7, reviewer fuzz with its seeds: seed 99 (4,000 files, true totals over real marker-word rows) 3,951 right and 49 wrong with a note, none wrong with no note, as at c7c9051. Seed 77: real rows left out by chance in 41 and 116 whole-thousand files in 1,000, as at 6a85b00. Seed 2024 (3,000 plausible files): no figure differs from 6a85b00 or c7c9051.
+- Fix round 7, totals labelled in 15 column names (4,000 files): wrong with no note 608 at 6a85b00, 2,682 at c7c9051, 0 now; wrong with a note 205, 454, 37 now. 5,000 generated sets against c7c9051: every figure, refusal and check line the same; only the left-out notes gain their how-to-keep sentence.
+- Fix round 7, Playwright's bundled Chromium and WebKit from `file://` at 1280 and 375 pixels, light and dark: no horizontal scroll, no NaN or undefined, no console message; a Total in a CLIN description column reads "4 rows used, $183,000; 2 total rows left out"; funding with every date blank shows the error panel naming row 2; typing marks the line stale and Ctrl or Meta+Enter restores it; a dropped `plan.xlsx` keeps all three lines.
+
 ## Decisions that differ from the build spec
 - Sample tracking is by box. A box is the invented sample only when the whole box equals the sample or the template by value; anything else is the user's, and Clear never deletes its rows. A user's box with rows equal to sample rows (every table row; in facts the contract and money rows) gets a note with the count. Both notes go on the slab banner, commentary, draft notice, CSV, copied table, SVG and print. In the CSV and the copied table the note is a last column, Data note, on every row, so the header stays on line 1 and every row has the same number of columns; with your own data and no matching rows there is no such column.
-- Sum rows are found only by six markers (strong label as a whole cell, total word anywhere, weak word anywhere, blank date or month, no label in a labelled table, a line id above other ids), each with its own rule; markers are read only in the date or month, line and label columns, and counted candidates are tested again as ordinary rows until nothing changes; the word lists live in one place in `index.html` and are printed in the README under Sum rows. A row with no marker is ordinary whatever it equals. A refusal names every other candidate still counted. Each box shows one check line: rows used, their sum, rows left out.
+- Sum rows are found only by six markers (strong label as a whole cell, total word anywhere, weak word anywhere, blank date or month, no label in a labelled table, a line id above other ids), each with its own rule; markers are read in the date or month, line and label columns, and, by total and weak words only and never refusing, in any other column; counted candidates are tested again as ordinary rows until nothing changes; the word lists live in one place in `index.html` and are printed in the README under Sum rows. A row with no marker is ordinary whatever it equals. A refusal names every other candidate still counted. Each box shows one check line: rows used, their sum, rows left out.
 - In comma-separated text a row with more cells than its header is refused. A row that fits its header but reads two ways is refused too: a run of unquoted cells starting in a money column (1 to 3 digits not starting with 0 after any currency mark, sign or bracket, then groups of exactly 3 digits, the last may carry cents, a closing bracket or a trailing minus; the joined run must be a number the page's own reader takes) where the row with the run joined is also valid (required columns filled). The message shows both readings. Tab-separated rows and quoted cells are never ambiguous.
 - Money: any input amount with cents puts every money figure in cents. Every shown figure is rounded once and every shown sum or difference is worked from the rounded parts, so they tie; month-table running totals are summed from the monthly figures as shown. More than two digits after the point is refused.
 - When the forecast basis lacks a month the 60-day window needs, the verdict, the slab, the commentary, the draft notice, the what-if text and the month table (page, copy and CSV) say the test cannot be run, name the months and state no test amount.
@@ -55,7 +59,7 @@ Last updated: 2026-12-08
 - A 3-digit line id after an amount under 1,000 in typed comma text reads two ways and is refused; quote the id or paste tab-separated.
 - The running-total note (never falls over six months and doubles, or in actuals over four months and triples) can fire on a steadily growing program: 197 random four-month actuals files in 10,000. It is a note only.
 - Running totals pasted as monthly amounts are not suspected below four months, or below six outside actuals.
-- Chance ties of a real row whose name holds a marker word, in whole-thousand data: 41 files in 1,000 (weak word) and 116 (total word), each with a note or a refusal; none with whole dollars or cents. Narrowing the $500 a row allowance would cut the second to 46 but break 697 in 1,000 true totals rounded to thousands row by row, so it was not done.
+- Chance ties of a real row whose name holds a marker word, in whole-thousand data: 41 files in 1,000 (weak word) and 116 (total word), each with a note that says how to keep the row; none with whole dollars or cents. Narrowing the $500 a row allowance would cut the second to 46 but break 697 in 1,000 true totals rounded to thousands row by row, so it was not done.
 - A total rounded to thousands over rows that are not whole thousands ties in 60 files in 1,000.
 - A total of one line's rows in one month, where other line-months have no total, may tie to no window; under a weak word it is then counted with no note.
 - A dotted parent that carries its own cost is refused with a fix; a CLIN over SLINs that does not tie, and an unlabelled row that equals the rows directly above or below it, are counted with a note.
@@ -67,6 +71,8 @@ Last updated: 2026-12-08
 
 ## Recent sessions
 <!-- SESSIONS:newest-first -->
+### 2026-12-11 - Claude - Fix round 7
+- A total word or weak word in a column the page does not read marks a total row again, but only leaves it out on a tie and never refuses; strong labels such as All or ETC there mark nothing. A box where every row is marked is tested as usual, and is counted whole with one note only when nothing ties. A counted row with no date or month is refused, naming the row, so the analysis never runs on it. Every left-out note says how to keep the row. 3 tests added.
 ### 2026-12-08 - Claude - Fix round 6
 - A true total over a real row whose name holds a marker word now ties: after the first two passes counted candidates are ordinary rows and the rest are tested again until nothing changes, every candidate still bounds the windows, and a refusal quotes the sum of the rows counted. Markers are read only in the date or month, line and label columns. A box where every row is marked counts them all with one note. The forecast check line states the rows and dollars used. A last row equal to all rows above it in a table with no label column gets a note. Actuals get the running-total note from four months at three times the first. A check line goes stale on typing; a dropped workbook keeps the other lines. The README word test reads only the Sum rows section, with whole words. The rule to narrow the rounding allowance was measured and not kept. 6 tests added, 4 updated.
 ### 2026-12-07 - Claude - Fix round 5
