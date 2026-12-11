@@ -546,6 +546,8 @@ function readTable(kind, text) {
     const fee = out.has.fee && !x.fb && Math.abs(x.fee - c[1]) >= 0.005 ? `, but its fee is ${fm(x.fee)} and theirs add up to ${fm(c[1])}` : out.has.fee ? ` with fee ${fm(c[1])}` : '';
     out.warnings.push({table: T, row: x.row, msg: `Row ${x.row}${x.tx ? ` (“${x.tx}”)` : ''} equals the sum of ${g}, ${fm(c[0])}${fee}. It was counted. If it is a total, remove it${x.tier ? '' : ', or label it Total in the line or a description column'} and build again.`}); }
   out.rows = out.rows.filter(r => !gone.has(nid(r.ln)));
+  // A total-word row kept as ordinary but on a line that rolled up was left out with its line, so that note no longer holds.
+  out.warnings = out.warnings.filter(w => !/ ordinary row\.$/.test(w.msg) || !all.some(x => x.row === w.row && gone.has(nid(x.ln))));
   // Rows counted with a note that they may be totals: named here, or a total-word row that tied to nothing.
   out.maybe = all.filter(x => (named.has(x) || st.get(x) === 'kept') && !gone.has(nid(x.ln))).map(({row, month}) => ({row, month}));
   // A refusal names every other row that may be a total and is still counted, so removing all of them reaches the right figure.

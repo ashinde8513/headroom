@@ -1354,6 +1354,8 @@ test('R11 1: which rows reach the line, the closing sentence once, and the forec
   assert.equal(kept.check, `Check before you rely on this result: actual cost row 4 may be a total and was counted. ${END}`);
   // Rows left out, by a rollup (row 2, a kept total word on line 0001) or as a tied total (row 4), are not in the line.
   assert.equal(r3ok({funding: 'date,line,description,amount\n01/15/2027,0001,Total base,500000\n01/15/2027,0001AA,SLIN AA,200000\n01/15/2027,0001AB,SLIN AB,300000\n01/20/2027,0002,CLIN 0002,400000\n'}).check, '');
+  // That row was left out with its line, so no note may say it was counted as an ordinary row.
+  assert.ok(!C.readTable('funding', 'date,line,description,amount\n01/15/2027,0001,Total base,500000\n01/15/2027,0001AA,SLIN AA,200000\n01/15/2027,0001AB,SLIN AB,300000\n01/20/2027,0002,CLIN 0002,400000\n').warnings.some(w => / ordinary row\.$/.test(w.msg)));
   assert.equal(r3ok({actuals: 'month,element,cost\n01/2027,Labor,10000\n01/2027,Material,20000\n01/2027,Total,30000\n'}).check, '');
   // Three boxes: the closing sentence once, at the end.
   const three = r3ok({funding: 'date,amount,notes\n10/01/2026,600000,\n01/04/2027,400000,\n01/04/2027,1000000,Total\n', actuals: 'month,line,cost\n10/2026,0001,81000\n10/2026,0002,31000\n11/2026,0001,83000\n11/2026,0002,34000\n12/2026,0001,86000\n12/2026,0002,37000\n01/2027,0001,90000\n01/2027,0002,40000\n02/2027,0001,95000\n02/2027,0002,42000\n03/2027,0001,99000\n03/2027,0002,44000\n03/2027,,143000\n',
