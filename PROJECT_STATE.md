@@ -83,6 +83,7 @@ Last updated: 2026-12-11
 ## Recent sessions
 <!-- SESSIONS:newest-first -->
 ### 2026-12-11 - Claude - Fix round 11
+- The README now names the public source of the CLIN and SLIN forms the page reads: DFARS PGI 204.7103-2 and 204.7104-2, read at acquisition.gov on 2026-12-11. No code or test changed with it.
 - After the last independent check (publish, 0 High, 0 Medium): a total-word row on a line that rolls up no longer keeps the note that it was counted as an ordinary row, since it was left out with its line. The reviewer measured the two-line change on 1,824 invented CLIN and SLIN tables: the false note is gone on all of them and no counted row, flagged row or box line changes. Not measured: whether a refusal message can still name such a row as counted.
 - The line under the headline names the rows and states no direction, since taking a flagged row out moved the run-out the other way in review (192 of 3,027 actual cost evaluations) and left the month in place in most. One sentence per box, then "A total that is counted adds its amount twice, so the result shown may be wrong." once. The forecast sentence shows under every basis, because the run-out table and the commentary give the forecast's run-out under each. The headline style is scoped to `.slab .chk`, so the box lines look as at cab02a8 again; the pointer "See the notes." is not printed. Two tests added (88) and R10 1 rewritten; each planted fault fails its test.
 ### 2026-12-11 - Claude - Fix round 10
