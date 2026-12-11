@@ -1091,7 +1091,7 @@ test('R5 G: the README prints every marker word the code uses', () => {
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8'), sec = readme.slice(readme.indexOf('### Sum rows'), readme.indexOf('\n## ', readme.indexOf('### Sum rows'))).toLowerCase();
   assert.ok(sec.length > 500, 'the Sum rows section is there');
   const whole = w => new RegExp(`(^|[^a-z0-9])${w.replace(/[-]/g, '\\-')}([^a-z0-9]|$)`).test(sec);
-  for (const w of [...C.STRONG, ...C.TOTAL_WORDS, ...C.LABEL_COLS]) assert.ok(whole(w), w);
+  for (const w of [...C.STRONG, ...C.TOTAL_WORDS, ...C.WEAK, ...C.LABEL_COLS]) assert.ok(whole(w), w);
   assert.ok(!whole('zzz all lines zzz'), 'the check rejects a phrase that is not there');
 });
 
@@ -1099,12 +1099,20 @@ test('R5 G: the README prints every marker word the code uses', () => {
 const act = t => C.readTable('actuals', t), tot = (o, k = 'cost') => Math.round(o.rows.reduce((a, r) => a + r[k], 0) * 100) / 100;
 
 test('R6 1: a true total over a real row whose name holds a marker word ties, and a refusal quotes the rows counted', () => {
-  // Round 8: a weak word marks nothing. "Summary" 65,000 = Labor 60,000 + "Overall program management" 5,000 (and 67,000 in May):
-  // counted, 264,000, and each named, so the reader sees the double count.
+  // Round 9: a whole label cell Summary, Combined or Overall ties to the cent over two rows or more. "Summary" 65,000 = Labor
+  // 60,000 + "Overall program management" 5,000 (and 67,000 in May): both left out, 132,000.
   let o = C.readTable('forecast', 'month,element,cost\n04/2027,Labor,60000\n04/2027,Overall program management,5000\n04/2027,Summary,65000\n05/2027,Labor,62000\n05/2027,Overall program management,5000\n05/2027,Summary,67000\n');
-  assert.deepEqual([o.errors, tot(o), o.warnings.map(w => w.msg)], [[], 264000, ['Row 4 (“Summary”) equals the sum of all the rows above it, $65,000. It was counted. If it is a total, remove it, or label it Total in the line or a description column and build again.', 'Row 7 (“Summary”) equals the sum of the rows from row 5 to row 6, $67,000. It was counted. If it is a total, remove it, or label it Total in the line or a description column and build again.']]);
-  // Over "Total station survey": 10,000.25 + 20,000.50 + 5,000.10 = 35,000.85, for an ending and a mid total word.
-  for (const l of ['Program total', 'Total cost'])
+  assert.deepEqual([o.errors, tot(o), o.summary], [[], 132000, '4 rows used, $132,000; 2 total rows left out']);
+  assert.equal(o.warnings[0].msg, '“Summary” on row 4 equals the sum of the rows above it, $65,000, so it was left out. If it is not a total, replace “Summary” with the row\'s own name and build again.');
+  // Overall 15,000 = 10,000 + 5,000; Combined 42,000 = 40,000 + 2,000.
+  assert.equal(tot(act('month,element,cost\n01/2027,Labor,10000\n01/2027,Overall program management,5000\n01/2027,Overall,15000\n')), 15000);
+  assert.equal(tot(act('month,element,cost\n01/2027,Labor,40000\n01/2027,Summary report,2000\n01/2027,Combined,42000\n')), 42000);
+  // A weak label that ties to nothing is an ordinary row the naming scan still tests: "Summary" 42,000 over a Notes total of
+  // 30,000 (named) and Travel 12,000 is named too. 10 + 20 + 30 + 12 + 42 = 114,000.
+  o = act('month,element,cost,notes\n01/2027,Labor,10000,\n01/2027,Material,20000,\n01/2027,,30000,Total\n01/2027,Travel,12000,\n01/2027,Summary,42000,\n');
+  assert.deepEqual([tot(o), o.warnings.map(w => w.row)], [114000, [4, 6]]);
+  // Over "Total station survey": 10,000.25 + 20,000.50 + 5,000.10 = 35,000.85, for a weak label, an ending and a mid total word.
+  for (const l of ['Combined', 'Program total', 'Total cost'])
     assert.equal(tot(act(`month,element,cost\n01/2027,Labor,10000.25\n01/2027,Material,20000.50\n01/2027,Total station survey,5000.10\n01/2027,${l},35000.85\n`)), 35000.85, l);
   // Monthly: 60,000.10 + 5,000.20 + 30,000 = 95,000.30 and 62,000.10 + 5,000.20 + 31,000 = 98,000.30. Total 193,000.60.
   o = act('month,element,cost\n01/2027,Labor,60000.10\n01/2027,Total station survey,5000.20\n01/2027,Material,30000\n01/2027,Total cost,95000.30\n02/2027,Labor,62000.10\n02/2027,Total station survey,5000.20\n02/2027,Material,31000\n02/2027,Total cost,98000.30\n');
@@ -1222,35 +1230,65 @@ test('R8 2: Columns not used never lists a column the page reads for total words
 });
 
 test('R8 3: invariant over seeded boxes: a row that ties is left out with a note or counted with a note; none leaves without a note', () => {
+  // Round 9: boxes also carry a fee column, line-id rollups (a CLIN row over its two SLINs) and totals above their group.
   let s = 8; const rnd = () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  const pick = a => a[Math.floor(rnd() * a.length)], WORDS = ['Total', 'Subtotal', 'All', 'ETC', 'YTD', 'Remaining', 'Total cost', 'Cum'];
-  let boxes = 0, planted = 0, out = 0, named = 0;
+  const pick = a => a[Math.floor(rnd() * a.length)], WORDS = ['Total', 'Subtotal', 'All', 'ETC', 'YTD', 'Remaining', 'Total cost', 'Cum', 'Summary'];
+  let boxes = 0, planted = 0, out = 0, named = 0, refused = 0;
   for (const kind of ['funding', 'actuals', 'forecast']) for (const mode of ['thousands', 'dollars', 'cents']) for (const plant of ['none', 'listed', 'unlisted']) for (let b = 0; b < 6; b++) {
-    const A = kind === 'funding' ? 'amount' : 'cost', cents = () => { const c = Math.round((kind === 'funding' ? 100000 + rnd() * 900000 : 5000 + rnd() * 60000) * 100); return mode === 'thousands' ? Math.round(c / 100000) * 100000 : mode === 'dollars' ? Math.round(c / 100) * 100 : c; };
-    const lines = [`${kind === 'funding' ? 'date' : 'month'},element,${A},notes`], tops = [], f = c => (c / 100).toFixed(mode === 'cents' ? 2 : 0);
-    let all = 0;
+    const lines = ['none', 'flat', 'rollup'][b % 3], fee = b % 2 === 1, above = b >= 3, A = kind === 'funding' ? 'amount' : 'cost';
+    const cents = () => { const c = Math.round((kind === 'funding' ? 100000 + rnd() * 900000 : 5000 + rnd() * 60000) * 100); return mode === 'thousands' ? Math.round(c / 100000) * 100000 : mode === 'dollars' ? Math.round(c / 100) * 100 : c; };
+    const f = c => (c / 100).toFixed(mode === 'cents' ? 2 : 0), fe = c => Math.round(c * 0.07 / (mode === 'cents' ? 1 : 100)) * (mode === 'cents' ? 1 : 100);
+    const lines0 = [`${kind === 'funding' ? 'date' : 'month'},line,element,${A}${fee ? ',fee' : ''},notes`], tops = [], cell = (w, ln, el, c, fc, note) => `${w},${ln},${el},${f(c)}${fee ? ',' + f(fc) : ''},${note}`;
+    const out0 = lines0; let all = [0, 0];
     for (let m = 1, nm = 2 + Math.floor(rnd() * 3); m <= nm; m++) {
-      const when = kind === 'funding' ? `0${m}/1${m}/2027` : `0${m}/2027`; let sub = 0;
-      for (let i = 0, ne = 2 + Math.floor(rnd() * 3); i < ne; i++) { const c = cents(); sub += c; lines.push(`${when},${pick(['Labor', 'Material', 'Travel', 'Subcontract', 'Engineering'])},${f(c)},${pick(['', '', 'rework', 'late invoice'])}`); }
-      all += sub;
-      if (plant !== 'none') { const w = pick(WORDS); lines.push(plant === 'listed' ? `${when},${w},${f(sub)},` : `${when},,${f(sub)},${w}`); tops.push(lines.length); }
+      const when = kind === 'funding' ? `0${m}/1${m}/2027` : `0${m}/2027`, grp = [], sub = [0, 0];
+      const real = (ln, c) => { const fc = fe(c); sub[0] += c; sub[1] += fc; grp.push(cell(when, ln, pick(['Labor', 'Material', 'Travel', 'Engineering']), c, fc, pick(['', '', 'rework', 'late invoice']))); };
+      if (lines === 'rollup') { const a = cents(), c2 = cents(), fa = fe(a), fb = fe(c2); grp.push(cell(when, '0001', 'Labor', a + c2, fa + fb, '')); real('0001AA', a); real('0001AB', c2); real('0002', cents()); }
+      else for (let i = 0, ne = 2 + Math.floor(rnd() * 2); i < ne; i++) real(lines === 'flat' ? `000${i + 1}` : '', cents());
+      all = [all[0] + sub[0], all[1] + sub[1]];
+      if (plant === 'none') { out0.push(...grp); continue; }
+      const w = pick(WORDS), t = plant === 'listed' ? cell(when, '', w, sub[0], sub[1], '') : cell(when, '', '', sub[0], sub[1], w);
+      if (above) { out0.push(t); tops.push(out0.length); out0.push(...grp); } else { out0.push(...grp, t); tops.push(out0.length); }
     }
-    if (plant !== 'none' && rnd() < 0.5) { const w = pick(WORDS); lines.push(plant === 'listed' ? `03/2${kind === 'funding' ? '8/2027' : '027'},${w},${f(all)},` : `0${kind === 'funding' ? '3/28/2027' : '3/2027'},,${f(all)},${w}`); tops.push(lines.length); }
-    const o = C.readTable(kind, lines.join('\n') + '\n'), tag = `${kind} ${mode} ${plant} ${b}\n${lines.join('\n')}`, noted = new Set(o.warnings.map(w => w.row));
-    assert.deepEqual(o.errors, [], tag); boxes++; planted += tops.length;
-    // Half one: no row leaves without a note.
+    if (plant !== 'none' && !above && rnd() < 0.5) { out0.push(plant === 'listed' ? cell(kind === 'funding' ? '03/28/2027' : '03/2027', '', pick(WORDS), all[0], all[1], '') : cell(kind === 'funding' ? '03/28/2027' : '03/2027', '', '', all[0], all[1], pick(WORDS))); tops.push(out0.length); }
+    const o = C.readTable(kind, out0.join('\n') + '\n'), tag = `${kind} ${mode} ${plant} ${b}\n${out0.join('\n')}`, noted = new Set(o.warnings.map(w => w.row));
+    boxes++; planted += tops.length;
+    // A labelled total in a box with a CLIN rollup is tested before the rollup and refused, naming the row (a stated limit).
+    if (plant === 'listed' && lines === 'rollup' && o.errors.length) { refused++; assert.ok(o.errors.every(e => e.row), tag); continue; }
+    assert.deepEqual(o.errors, [], tag);
+    // Half one: no row leaves without a note naming it, or naming its line for a rollup.
     const kept = new Set(o.rows.map(r => r.row));
-    for (let r = 2; r <= lines.length; r++) if (!kept.has(r)) { out++; assert.ok(noted.has(r), `row ${r} left out with no note: ${tag}`); }
-    // Half two: every planted total, and every counted row equal to the counted rows above it or of its month, carries a note
-    // (or, for a chance tie, a row of that group does: a named row leaves the later sums).
+    for (let r = 2; r <= out0.length; r++) if (!kept.has(r)) { out++; assert.ok(noted.has(r) || o.warnings.some(w => w.msg.startsWith(`Line ${out0[r - 1].split(',')[1]} `)), `row ${r} left out with no note: ${tag}`); }
+    // Half two: every planted total carries a note, and every counted row whose amount equals the counted rows above it, below it,
+    // of its month or of the whole box (two or more) carries a note, or a row of that group does (a named row leaves later sums).
     for (const r of tops) { assert.ok(noted.has(r), `planted row ${r} silent: ${tag}`); if (kept.has(r)) named++; }
-    const cnt = o.rows, eq = (a, b) => Math.abs(a - b) < 0.005;
+    const cnt = o.rows, eq = (a, g) => g.length >= 2 && Math.abs(a - g.reduce((t, y) => t + y[A], 0)) < 0.005;
     cnt.forEach((x, i) => {
-      const above = cnt.slice(0, i), mon = cnt.filter(y => y !== x && y.month === x.month);
-      if (above.length >= 2 && eq(x[A], above.reduce((a, y) => a + y[A], 0))) assert.ok(noted.has(x.row) || above.some(y => noted.has(y.row)), `row ${x.row} ties the rows above, silent: ${tag}`);
-      if (mon.length >= 2 && eq(x[A], mon.reduce((a, y) => a + y[A], 0))) assert.ok(noted.has(x.row) || mon.some(y => noted.has(y.row)), `row ${x.row} ties its month, silent: ${tag}`);
+      for (const [k, g] of [['above', cnt.slice(0, i)], ['below', cnt.slice(i + 1)], ['month', cnt.filter(y => y !== x && y.month === x.month)], ['box', cnt.filter(y => y !== x)]])
+        if (eq(x[A], g)) assert.ok(noted.has(x.row) || g.some(y => noted.has(y.row)), `row ${x.row} ties the rows ${k}, silent: ${tag}`);
     });
   }
   // 162 boxes; planted totals are both left out (label columns) and counted with a note (other columns).
-  assert.deepEqual([boxes, planted > 150, out > 50, named > 50], [162, true, true, true], `${planted} planted, ${out} left out, ${named} counted with a note`);
+  assert.deepEqual([boxes, planted > 150, out > 50, named > 50, refused <= 18], [162, true, true, true, true], `${planted} planted, ${out} left out, ${named} counted with a note, ${refused} refused`);
+});
+
+// ---------- fix round 9: the naming scan reads both ways, over rollups and the whole box ----------
+test('R9 1: totals the naming scan missed are counted and named: over rollups, above their group, alone in the box, fee off', () => {
+  const N = 'It was counted. If it is a total, remove it, or label it Total in the line or a description column and build again.';
+  const F = t => C.readTable('funding', t), at = (o, r) => o.warnings.find(w => w.row === r).msg;
+  // r9-01: CLIN 0001 is its SLINs' sum and is left out; Total 900,000 = 200 + 300 + 400 thousand above it is named. 1,800,000.
+  let o = F('date,clin,clin description,amount\n01/15/2027,0001,Base,500000\n01/15/2027,0001AA,SLIN AA,200000\n01/15/2027,0001AB,SLIN AB,300000\n02/10/2027,0002,Option 1,400000\n03/01/2027,,Total,900000\n');
+  assert.deepEqual([tot(o, 'amount'), at(o, 6)], [1800000, `Row 6 equals the sum of all the rows above it, $900,000. ${N}`]);
+  // r9-02: a total above its group, 900,000 = 400 + 300 + 200 thousand below it.
+  o = F('date,amount,notes\n10/01/2026,900000,FY27 total\n10/15/2026,400000,P00004\n12/10/2026,300000,P00005\n02/20/2027,200000,P00006\n');
+  assert.deepEqual([tot(o, 'amount'), at(o, 2)], [1800000, `Row 2 equals the sum of all the other rows, $900,000. ${N}`]);
+  // A lone grand total in the middle of the table, in a month of its own: 10 + 25 + 30 + 35 = 100 thousand. One note.
+  o = act('month,cost\n01/2027,10000\n02/2027,25000\n03/2027,100000\n04/2027,30000\n05/2027,35000\n');
+  assert.deepEqual([tot(o), o.warnings.map(w => w.msg)], [200000, [`Row 4 equals the sum of all the other rows, $100,000. ${N}`]]);
+  // r9-04: Travel 30,000 = 10,000 + 20,000 by chance and is named; the Total 100,000 still ties with it counted back in. 200,000.
+  o = act('month,element,cost,notes\n01/2027,Labor,10000,\n02/2027,Material,20000,\n03/2027,Travel,30000,\n04/2027,ODC,40000,\n04/2027,,100000,Total\n');
+  assert.deepEqual([tot(o), at(o, 6)], [200000, `Row 6 equals the sum of all the rows above it, counting rows named in other notes, $100,000. ${N}`]);
+  // r9-05: the amount ties to the cent and the fee is one cent off: named on the amount, with both fees.
+  o = F('date,amount,fee,notes\n01/15/2027,10000.05,700.00,\n02/15/2027,20000.15,1400.01,\n03/15/2027,30000.45,2100.03,\n03/31/2027,60000.65,4200.05,Total\n');
+  assert.equal(at(o, 5), `Row 5 equals the sum of all the rows above it, $60,000.65, but its fee is $4,200.05 and theirs add up to $4,200.04. ${N}`);
 });

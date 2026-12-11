@@ -238,10 +238,13 @@ const TOTAL_WORDS = ['total', 'totals', 'subtotal', 'sub-total', 'sub total'];
 // Label columns: besides the date or month and the line, only these columns are read for markers. Any other column is not read.
 const LABEL_COLS = ['description', 'desc', 'element', 'costelement', 'item', 'name', 'label', 'category', 'title', 'task', 'wbs', 'wbsname', 'wbselement', 'account', 'activity'];
 const wordsRe = (list, end) => new RegExp(`(^|[^a-z0-9])(${list.map(w => w.replace(/[\s-]/g, '[\\s_-]?')).join('|')})${end ? '$' : '([^a-z0-9]|$)'}`, 'i');
+// Weak labels: the whole of a label cell. Left out only on a tie to the cent over two or more rows; otherwise an ordinary row.
+const WEAK = ['summary', 'combined', 'overall', 'rollup', 'roll up'];
 const TOTAL_RE = wordsRe(TOTAL_WORDS), TOTAL_END = wordsRe(TOTAL_WORDS, true);
 const bareLabel = c => String(c).trim().replace(/[\s:;.,*=#-]+$/, '');
 const words = c => bareLabel(c).toLowerCase().replace(/[\s_-]+/g, ' ');
 const isStrong = c => !!c && (STRONG.includes(words(c)) || /^([a-z&]+ ){0,2}to ?date$/.test(words(c)));
+const isWeak = c => !!c && WEAK.includes(words(c));
 // A header naming a running total.
 const RUNNING = /(^|[^a-z0-9])(cum|cumul|cumulative|itd|ctd|running|to[\s_-]*date)([^a-z0-9]|$)/i;
 // A sum row ties to n rows when it is within $1 or 0.1 percent of them, or, in a column rounded to thousands, within half a
@@ -401,10 +404,11 @@ function readTable(kind, text) {
     const key = cell(sc.key);
     const two = t.delim === ',' && twoWay(r, [idx[A], idx.fee], lastCol + 1, [idx[sc.key], idx[A]], colName, idx.line);
     if (two) { out.errors.push({table: T, row: r.line, ...two}); continue; }
-    // A sum row is marked only by a strong label (1) or a total word (2) in the date or month, the line or a label column.
+    // A sum row is marked only by a strong label (1), a total word (2) or a weak label (3) in the date or month, the line or a label column.
     const cells = [key, cell('line'), ...textCols.map(i => r.cells[i] || '')].filter(Boolean);
-    const strong = cells.find(isStrong), tw = !strong && cells.find(c => TOTAL_RE.test(c)), label = strong || tw || '', tier = strong || tw === key ? 1 : tw ? 2 : 0;
-    const need = tier === 2 && !cells.some(c => TOTAL_END.test(bareLabel(c))) ? 2 : 1;
+    const strong = cells.find(isStrong), tw = !strong && cells.find(c => TOTAL_RE.test(c)), wk = !strong && !tw && cells.find(isWeak);
+    const label = strong || tw || wk || '', tier = strong || tw === key ? 1 : tw ? 2 : wk ? 3 : 0;
+    const need = tier === 3 || (tier === 2 && !cells.some(c => TOTAL_END.test(bareLabel(c)))) ? 2 : 1;
     // A marked row needs no date; a row with no date that is counted is refused below.
     const when = !key || label === key ? {} : sc.key === 'date' ? parseDate(key) : parseMonth(key);
     if (when.err) err(sc.key, `“${key}” is not a ${sc.key} this page reads.`, when.err);
@@ -433,12 +437,13 @@ function readTable(kind, text) {
   // Sum rows. A marked row is tested against the counted rows: all of them, those back to the start of the box or to any earlier
   // marked row (so nested totals tie at every level), forward the same way (a total above its group), and those of its own month.
   // Every marked row is a boundary. A strong label ties within $1 or 0.1 percent, or half a thousand per summed row in a column of
-  // whole thousands; a total word within $1 or 0.1 percent. On a tie the row is left out with a note. On no tie a strong label
-  // refuses the box and a total word is counted with a note. A marked row that ends up counted is then an ordinary row, and every
-  // miss is tested again until nothing changes, so a true total over a real "Total station survey" row ties.
+  // whole thousands; a total word within $1 or 0.1 percent; a weak label to the cent. On a tie the row is left out with a note. On
+  // no tie a strong label refuses the box, a total word is counted with a note and a weak label is an ordinary row. A marked row
+  // that ends up counted is then an ordinary row, and every miss is tested again until nothing changes, so a true total over a real
+  // "Total station survey" row ties.
   const all = [...out.rows, ...sums].sort((a, b) => a.row - b.row), st = new Map(), hit = new Map(), ua = thousands(all, A), uf = thousands(all, 'fee');
   const rows = (a, b) => b - a > 1 ? `the rows from row ${all[a].row} to row ${all[b - 1].row}` : `row ${all[a].row}`;
-  const counts = x => !x.tier || st.get(x) === 'kept';
+  const counts = x => !x.tier || st.get(x) === 'kept' || st.get(x) === 'plain', ord = x => !x.tier || st.get(x) === 'plain';
   let pre, byMonth, cut;
   const build = self => { // self: the row under test, never in its own sums
     pre = [[0, 0, 0]]; byMonth = new Map(); cut = [];
@@ -451,7 +456,8 @@ function readTable(kind, text) {
     });
   };
   const span = (a, b) => [0, 1, 2].map(k => pre[b][k] - pre[a][k]);
-  const both = (x, c) => ties(x[A], c[0], c[2], x.tier === 1 && ua) && (x.fb || ties(x.fee, c[1], c[2], x.tier === 1 && uf));
+  const tq = (x, a, b, n, u) => x.tier === 3 ? Math.abs(a - b) < 0.005 : ties(a, b, n, x.tier === 1 && u);
+  const both = (x, c) => tq(x, x[A], c[0], c[2], ua) && (x.fb || tq(x, x.fee, c[1], c[2], uf));
   const test = (i, k) => {
     const x = all[i], ends = [0, ...cut.slice(0, k).map(j => j + 1)].reverse(), stops = [...cut.slice(k + 1), all.length];
     const groups = [['the other rows', span(0, all.length)], ['the rows above it', span(ends[0], i)], ['the rows below it', span(i + 1, stops[0])],
@@ -459,11 +465,11 @@ function readTable(kind, text) {
       ...ends.slice(1).map(a => [rows(a, i), span(a, i)]), ...stops.slice(1).map(b => [rows(i + 1, b), span(i + 1, b)])];
     const g = groups.find(([, c]) => c[2] >= x.need && both(x, c));
     // Why it did not tie: a group too small for its marker, or one whose amount ties and whose stated fee does not.
-    return [g, g || groups.find(([, c]) => c[2] && both(x, c)) || groups.find(([, c]) => c[2] >= x.need && ties(x[A], c[0], c[2], x.tier === 1 && ua))];
+    return [g, g || groups.find(([, c]) => c[2] && both(x, c)) || groups.find(([, c]) => c[2] >= x.need && tq(x, x[A], c[0], c[2], ua))];
   };
   const marked = all.filter(x => x.tier), testRow = x => { build(x); const i = all.indexOf(x); return test(i, cut.indexOf(i)); };
   build();
-  cut.map((i, k) => [all[i], ...test(i, k)]).forEach(([x, g, why]) => { st.set(x, g ? 'out' : x.tier === 2 ? 'kept' : 'refuse'); hit.set(x, why); });
+  cut.map((i, k) => [all[i], ...test(i, k)]).forEach(([x, g, why]) => { st.set(x, g ? 'out' : ['refuse', 'kept', 'plain'][x.tier - 1]); hit.set(x, why); });
   for (let again = true; again;) {
     again = false;
     for (const x of marked.filter(x => st.get(x) !== 'out')) { const [g, why] = testRow(x); hit.set(x, why); if (g) { st.set(x, 'out'); again = true; } }
@@ -473,8 +479,9 @@ function readTable(kind, text) {
   const name = x => x.label ? `“${x.label}” on row ${x.row}` : `Row ${x.row}`, still = [], refuse = [];
   for (const x of marked) {
     const v = st.get(x), at = {table: T, row: x.row}, h = hit.get(x), [g, c] = h || [];
+    if (v === 'plain') continue;
     // A real row named with a total word can tie by chance; say how to keep it.
-    const keep = x.tier === 1 ? `replace “${x.label}” with the row's own ${x.label === x.ln ? 'line' : 'name'}` : `take “${(x.label.match(TOTAL_RE) || [x.label])[0].trim()}” out of its label`;
+    const keep = x.tier !== 2 ? `replace “${x.label}” with the row's own ${x.label === x.ln ? 'line' : 'name'}` : `take “${(x.label.match(TOTAL_RE) || [x.label])[0].trim()}” out of its label`;
     if (v === 'out') { out.warnings.push({...at, msg: `${name(x)} ${near(x[A], x.fee, c[0], c[1], `the sum of ${g}`, x.fb)}, so it was left out. If it is not a total, ${keep} and build again.`}); continue; }
     const part = h && (!x.fb && !ties(x.fee, c[1], c[2], uf) ? `its ${A} equals the sum of ${g}, ${fm(c[0])}, but its fee of ${fm(x.fee)} is not their ${fm(c[1])}`
       : `it equals ${g === 'the other rows' ? 'the one other row' : g}, ${fm(c[0])}, but a name that holds a total word needs two rows to be read as a total`);
@@ -495,7 +502,6 @@ function readTable(kind, text) {
     const slin = x => x.startsWith(p) && (/^([a-z]{2}|\s+\d+)$/i.test(rest(x)) || (/^\d{4}$/.test(p) && /^\d{2}$/.test(rest(x))));
     return {kids: ids.filter(x => x !== p && (under(p, x, /[-_]/) || slin(x) || (stem && under(stem, x, '.')))), loose: true}; };
   const parents = new Map(ids.map(p => [p, rel(p)]).filter(([, r]) => r.kids.length)), gone = new Set();
-  const rolled = new Set([...parents].flatMap(([p, r]) => [p, ...r.kids]));
   for (const [p, {kids: all2, loose}] of parents) {
     const kids = all2.filter(x => !parents.has(x)), P = out.rows.filter(r => nid(r.ln) === p), K = out.rows.filter(r => kids.includes(nid(r.ln)));
     const a = [sum(P, r => r[A]), sum(P, r => r.fee)], b = [sum(K, r => r[A]), sum(K, r => r.fee)], ok = [ties(a[0], b[0], K.length, thousands(out.rows, A)), ties(a[1], b[1], K.length, thousands(out.rows, 'fee'))];
@@ -508,22 +514,33 @@ function readTable(kind, text) {
     }
   }
   // Any other counted row that equals, to the cent, two or more counted rows directly above it (back to the start of the box or to
-  // the last marked or named row) or the other rows of its month is counted and named: a row is never left out, and never kept
-  // silently, on its figures alone. Named rows leave the later sums, so a grand total over named subtotals is named too. Lines in a
-  // rollup by id are left to that rule.
-  const named = new Map(), cent = (x, c) => c[2] >= 2 && Math.abs(x[A] - c[0]) < 0.005 && (x.fb || Math.abs(x.fee - c[1]) < 0.005);
-  const mo = new Map(); for (const x of all) if (counts(x) && x.month != null) { const m = mo.get(x.month) || [0, 0, 0]; mo.set(x.month, [m[0] + x[A], m[1] + x.fee, m[2] + 1]); }
-  let p0 = [0, 0, 0], pb = [0, 0, 0], from = null, last = null;
-  for (const x of all) {
-    if (x.tier) { pb = [0, 0, 0]; from = null; if (!counts(x)) continue; }
-    if (rolled.has(nid(x.ln))) continue;
-    const m = x.month != null && mo.get(x.month);
-    const g = !x.tier && x[A] && [['all the rows above it', p0], [`the rows from row ${from} to row ${last}`, pb], ...(m ? [[`the other ${monthLabel(x.month)} rows`, [m[0] - x[A], m[1] - x.fee, m[2] - 1]]] : [])].find(([, c]) => cent(x, c));
-    if (g) { named.set(x, g); pb = [0, 0, 0]; from = null; if (m) mo.set(x.month, [m[0] - x[A], m[1] - x.fee, m[2] - 1]); continue; }
-    p0 = [p0[0] + x[A], p0[1] + x.fee, p0[2] + 1]; pb = [pb[0] + x[A], pb[1] + x.fee, pb[2] + 1]; from ??= x.row; last = x.row;
-  }
-  for (const [x, [g, c]] of named) { still.push(`row ${x.row}`);
-    out.warnings.push({table: T, row: x.row, msg: `Row ${x.row}${x.tx ? ` (“${x.tx}”)` : ''} ${near(x[A], x.fee, c[0], c[1], `the sum of ${g}`, x.fb)}. It was counted. If it is a total, remove it, or label it Total in the line or a description column and build again.`}); }
+  // the last marked or named row), directly below it (the same, read upward), the other rows of its month, or all the other rows of
+  // its box, is counted and named: a row is never left out on its figures alone. A total that ties in no window stays silent (README
+  // limits). The amount decides; the
+  // note states any fee difference. Named rows leave the later sums, so a grand total over named subtotals is named too, and each
+  // window is also tested with them, so a real row named by chance does not hide a total. Rows of a line left out as a rollup are
+  // in no sum.
+  const named = new Map(), cent = (x, c) => c[2] >= 2 && Math.abs(x[A] - c[0]) < 0.005;
+  const live = x => counts(x) && !gone.has(nid(x.ln)), add = (c, y, k = 1) => [c[0] + k * y[A], c[1] + k * y.fee, c[2] + k];
+  const mo = new Map(); let box = [0, 0, 0];
+  for (const x of all.filter(live)) { box = add(box, x); if (x.month != null) mo.set(x.month, add(mo.get(x.month) || [0, 0, 0], x)); }
+  const mw = new Map(mo), bw = box, also = ', counting rows named in other notes';
+  const pass = (order, word) => { let p0 = [0, 0, 0], pw = p0, pb = p0, from = null, last = null;
+    for (const x of order) {
+      if (!ord(x) || named.has(x)) { pb = [0, 0, 0]; from = null; }
+      if (!live(x)) continue;
+      if (named.has(x)) { pw = add(pw, x); continue; }
+      const m = word === 'above' && x.month != null, mon = `the other ${monthLabel(x.month)} rows`;
+      const g = ord(x) && x[A] && [[`all the rows ${word} it`, p0], [`the rows from row ${Math.min(from, last)} to row ${Math.max(from, last)}`, pb], [`all the rows ${word} it${also}`, pw],
+        ...(m ? [[mon, add(mo.get(x.month), x, -1)], ['all the other rows', add(box, x, -1)], [mon + also, add(mw.get(x.month), x, -1)], ['all the other rows' + also, add(bw, x, -1)]] : [])].find(([, c]) => cent(x, c));
+      pw = add(pw, x);
+      if (g) { named.set(x, g); pb = [0, 0, 0]; from = null; box = add(box, x, -1); if (x.month != null) mo.set(x.month, add(mo.get(x.month), x, -1)); continue; }
+      p0 = add(p0, x); pb = add(pb, x); from ??= x.row; last = x.row;
+    } };
+  pass(all, 'above'); pass([...all].reverse(), 'below');
+  for (const [x, [g, c]] of [...named].sort(([a], [b]) => a.row - b.row)) { still.push(`row ${x.row}`);
+    const fee = out.has.fee && !x.fb && Math.abs(x.fee - c[1]) >= 0.005 ? `, but its fee is ${fm(x.fee)} and theirs add up to ${fm(c[1])}` : out.has.fee ? ` with fee ${fm(c[1])}` : '';
+    out.warnings.push({table: T, row: x.row, msg: `Row ${x.row}${x.tx ? ` (“${x.tx}”)` : ''} equals the sum of ${g}, ${fm(c[0])}${fee}. It was counted. If it is a total, remove it, or label it Total in the line or a description column and build again.`}); }
   out.rows = out.rows.filter(r => !gone.has(nid(r.ln)));
   // A refusal names every other row that may be a total and is still counted, so removing all of them reaches the right figure.
   for (const {x, at, head: h, why} of refuse) {
@@ -1011,7 +1028,7 @@ forecast: `month,line,cost,fee
 
 return {parseNumber, readMoney, parseTable, parseDate, parseMonth, readTable, readFacts, readAll, readWhatIf, analyze, whatIf, byLine, windowCost, monthLabel, dateLabel, monthEnd, ym, dim,
   esc, joinAnd, money, cents, fmt, shown, shownAs, pct, compact, clause, noticeCalc, verdict, tiles, headline, runOutText, noticeState, commentary, whatIfText, draftNotice, draftHTML, sampleState, sampleNote, clearSample, twoWay, monthList,
-  mark, monthsHTML, linesHTML, chartSVG, exportSVG, safeCell, toTSV, toCSV, STRONG, TOTAL_WORDS, LABEL_COLS, monthRows, SAMPLES, SAMPLE_WHATIF, TEMPLATES, BASES, BASIS, PART};
+  mark, monthsHTML, linesHTML, chartSVG, exportSVG, safeCell, toTSV, toCSV, STRONG, TOTAL_WORDS, WEAK, LABEL_COLS, monthRows, SAMPLES, SAMPLE_WHATIF, TEMPLATES, BASES, BASIS, PART};
 })();
 if (typeof module !== 'undefined') module.exports = HeadroomCore;
 </script>
