@@ -75,7 +75,7 @@ Last updated: 2026-12-13
 - A dotted parent that carries its own cost is refused with a fix; a CLIN over SLINs that does not tie is counted with a note.
 
 ## Exact next step
-1. Merge the inline icon line for `index.html` (branch `fix/inline-icon`, which waits for the owner's approval to push), so Firefox stops logging a console error for `/favicon.ico`. Then load the live page in Firefox and confirm that the console is clean.
+1. The inline icon line for `index.html` is on branch `fix/inline-icon`. Until it is merged, Firefox logs one console error for `/favicon.ico`. Once it is merged, load the live page in Firefox and confirm that the console is clean.
 2. Then add a card on the company site. That needs its own approval.
 3. Low items left open by the last independent check: nothing that runs pins the forecast sentence on the page line under the 3-month and 6-month bases (a browser test would), and a total-word row of $0 still shows the line although no figure can change.
 4. Open `index.html` from Finder in Chrome and Safari; click Download CSV, Download SVG, Copy the draft and Print once each.
