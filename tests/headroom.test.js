@@ -31,7 +31,8 @@ const firstError = t => C.readAll({facts: FACTS(), funding: 'date,amount\n01/04/
 
 test('the page is one self-contained file with the agreed policy line', () => {
   assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">`));
-  assert.ok(!/<(script|link|img|iframe)[^>]+(src|href)\s*=/i.test(html), 'no external script, style, image or frame');
+  assert.ok(!/<(script|link|img|iframe)[^>]+(src|href)\s*=/i.test(html.replace('<link rel="icon" href="data:,">', '')), 'no external script, style, image or frame');
+  assert.ok(html.includes('<link rel="icon" href="data:,">'), 'an inline icon, so a browser does not ask for /favicon.ico');
   assert.ok(!/\b(fetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|document\.cookie)/.test(html), 'no network or storage calls');
   assert.ok(/not contract or legal advice/i.test(html) && /clauses govern/.test(html), 'the page says it is arithmetic, not advice');
 });
