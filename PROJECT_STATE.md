@@ -1,6 +1,6 @@
 # PROJECT STATE — headroom
 
-Last updated: 2026-12-11
+Last updated: 2026-12-14
 
 ## Current status
 - Headroom is one self-contained page, `index.html`, with no build step, no dependency and no network request. It turns contract facts, funding actions, monthly actual cost and an optional forecast into funding and burn figures for a cost-type contract.
@@ -8,7 +8,7 @@ Last updated: 2026-12-11
 - The page says plainly that it is arithmetic, not contract or legal advice, and that the contract's clauses govern.
 - `tests/headroom.test.js` holds 88 tests, and `.github/workflows/test.yml` runs them on every push and pull request.
 - The sample is invented: the Dunlin-2 ground segment contract with lines 0001 and 0002.
-- No remote. Not published.
+- Headroom is public. The source is at https://github.com/ashinde8513/headroom, created on 2026-12-11 from commit c7b489b, and GitHub Pages serves `main` at https://ashinde8513.github.io/headroom/. There is no card on the company site, no listing and no post.
 
 ## Validation (2026-12-11)
 - `node --test` from the repository root: 88 tests, 88 pass, 0 fail, on Node 22. Expected values are worked out by hand; the working is in the test comments.
@@ -75,13 +75,18 @@ Last updated: 2026-12-11
 - A dotted parent that carries its own cost is refused with a fix; a CLIN over SLINs that does not tie is counted with a note.
 
 ## Exact next step
-1. The owner decides whether to publish with the limits written under Sum rows in the README. The last independent check of fix round 11 said publish, with 0 High and 0 Medium open. Publishing means a new public repository and a Pages site, and each needs the owner's yes.
-2. Low items left open by that check: nothing that runs pins the forecast sentence on the page line under the 3-month and 6-month bases (a browser test would), and a total-word row of $0 still shows the line although no figure can change.
-3. Open `index.html` from Finder in Chrome and Safari; click Download CSV, Download SVG, Copy the draft and Print once each.
+1. The inline icon line for `index.html` is on branch `fix/inline-icon`. Until it is merged, Firefox logs one console error for `/favicon.ico`. Once it is merged, load the live page in Firefox and confirm that the console is clean.
+2. Then add a card on the company site. That needs its own approval.
+3. Low items left open by the last independent check: nothing that runs pins the forecast sentence on the page line under the 3-month and 6-month bases (a browser test would), and a total-word row of $0 still shows the line although no figure can change.
+4. Open `index.html` from Finder in Chrome and Safari; click Download CSV, Download SVG, Copy the draft and Print once each.
 - Candidate, not built: state the result without the flagged rows next to the warning.
 
 ## Recent sessions
 <!-- SESSIONS:newest-first -->
+### 2026-12-14 - Claude - Published
+- The public repository https://github.com/ashinde8513/headroom was created on 2026-12-11 from commit c7b489b. The test workflow passed on GitHub (run 48869850997, 88 of 88). GitHub Pages is on for `main`; run 48870029265 passed, and the live page https://ashinde8513.github.io/headroom/ is byte-equal to `index.html`.
+- Chromium and WebKit live: the sample result shows at load, 0 console messages, 0 outside requests. Firefox on 2026-12-14: the same favicon console error. The fix is on branch `fix/inline-icon`, not pushed.
+- No card on the company site, no listing, no post.
 ### 2026-12-11 - Claude - Fix round 11
 - The README now names the public source of the CLIN and SLIN forms the page reads: DFARS PGI 204.7103-2 and 204.7104-2, read at acquisition.gov on 2026-12-11. No code or test changed with it.
 - After the last independent check (publish, 0 High, 0 Medium): a total-word row on a line that rolls up no longer keeps the note that it was counted as an ordinary row, since it was left out with its line. The reviewer measured the two-line change on 1,824 invented CLIN and SLIN tables: the false note is gone on all of them and no counted row, flagged row or box line changes. Not measured: whether a refusal message can still name such a row as counted.
