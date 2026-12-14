@@ -1,6 +1,6 @@
 # PROJECT STATE — headroom
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 ## Current status
 - Headroom is one self-contained page, `index.html`, with no build step, no dependency and no network request. It turns contract facts, funding actions, monthly actual cost and an optional forecast into funding and burn figures for a cost-type contract.
@@ -83,9 +83,9 @@ Last updated: 2026-12-13
 
 ## Recent sessions
 <!-- SESSIONS:newest-first -->
-### 2026-12-13 - Claude - Published
+### 2026-12-14 - Claude - Published
 - The public repository https://github.com/ashinde8513/headroom was created on 2026-12-11 from commit c7b489b. The test workflow passed on GitHub (run 48869850997, 88 of 88). GitHub Pages is on for `main`; run 48870029265 passed, and the live page https://ashinde8513.github.io/headroom/ is byte-equal to `index.html`.
-- Chromium and WebKit live: the sample result shows at load, 0 console messages, 0 outside requests. Firefox on 2026-12-13: the same favicon console error. The fix is on branch `fix/inline-icon`, not pushed.
+- Chromium and WebKit live: the sample result shows at load, 0 console messages, 0 outside requests. Firefox on 2026-12-14: the same favicon console error. The fix is on branch `fix/inline-icon`, not pushed.
 - No card on the company site, no listing, no post.
 ### 2026-12-11 - Claude - Fix round 11
 - The README now names the public source of the CLIN and SLIN forms the page reads: DFARS PGI 204.7103-2 and 204.7104-2, read at acquisition.gov on 2026-12-11. No code or test changed with it.
